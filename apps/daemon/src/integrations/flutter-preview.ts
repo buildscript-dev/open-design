@@ -9,6 +9,8 @@
 // stays low-RAM) — never an emulator. The web layer proxies the served port and
 // adds the cross-origin-isolation headers CanvasKit needs.
 
+import { spawn as nodeSpawn } from 'node:child_process';
+
 export interface SpawnedProcess {
   stdin: { write(chunk: string): void; end?(): void };
   stdout: { on(event: 'data', cb: (chunk: unknown) => void): void };
@@ -49,12 +51,8 @@ const SERVED_RE = /is being served at (https?:\/\/[^\s]+)/i;
 const VM_SERVICE_RE = /Dart VM Service[^]*?(https?:\/\/[^\s]+)/i;
 
 function defaultSpawn(): FlutterSpawner {
-  // Lazy require so tests that inject a spawner never load child_process.
-  return (command, args, options) => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
-    const { spawn } = require('node:child_process') as typeof import('node:child_process');
-    return spawn(command, args, { cwd: options.cwd, stdio: 'pipe' }) as unknown as SpawnedProcess;
-  };
+  return (command, args, options) =>
+    nodeSpawn(command, args, { cwd: options.cwd, stdio: 'pipe' }) as unknown as SpawnedProcess;
 }
 
 export interface StartPreviewInput {

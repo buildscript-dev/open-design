@@ -3,6 +3,7 @@
 // phone (USB or wireless) — OD just starts/stops it and reports status. Spawning
 // is injected so this unit-tests without the SDK or a phone.
 
+import { spawn as nodeSpawn } from 'node:child_process';
 import type { FlutterSpawner, SpawnedProcess } from './flutter-preview.js';
 
 export type DeviceRunStatus = 'starting' | 'running' | 'stopped' | 'error';
@@ -24,11 +25,8 @@ const runs = new Map<string, DeviceRunProcess>();
 const RUNNING_RE = /Flutter run key commands|Syncing files to device|Application started/i;
 
 function defaultSpawn(): FlutterSpawner {
-  return (command, args, options) => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
-    const { spawn } = require('node:child_process') as typeof import('node:child_process');
-    return spawn(command, args, { cwd: options.cwd, stdio: 'pipe' }) as unknown as SpawnedProcess;
-  };
+  return (command, args, options) =>
+    nodeSpawn(command, args, { cwd: options.cwd, stdio: 'pipe' }) as unknown as SpawnedProcess;
 }
 
 function view(p: DeviceRunProcess): DeviceRun {

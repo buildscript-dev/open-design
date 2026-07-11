@@ -6,6 +6,7 @@
 // Runs on a real device need the Flutter SDK + adb + a phone with USB debugging
 // (or wireless pairing) — those paths are user-verified, not CI-green.
 
+import { execFile } from 'node:child_process';
 import type { FlutterDevice } from '@open-design/contracts';
 
 export interface ExecResult {
@@ -27,8 +28,6 @@ export class FlutterDeviceError extends Error {
 function defaultExec(): Exec {
   return (command, args) =>
     new Promise((resolve, reject) => {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
-      const { execFile } = require('node:child_process') as typeof import('node:child_process');
       execFile(command, args, { timeout: 30_000 }, (err, stdout, stderr) => {
         if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
           reject(new FlutterDeviceError(`\`${command}\` not found — is it installed and on PATH?`, 400));

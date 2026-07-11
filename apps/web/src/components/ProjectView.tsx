@@ -237,6 +237,7 @@ import { isDesignSystemProject, resolveProjectDesignSystemId } from './design-sy
 import { collectReferencedJsxNames } from '../runtime/jsx-module-refs';
 import { KNOWN_PROVIDERS } from '../state/config';
 import { DESIGN_SYSTEM_TAB, FileWorkspace, type BrowserOpenRequest } from './FileWorkspace';
+import { FlutterPreviewPanel } from './FlutterPreviewPanel';
 import {
   type PluginFolderAgentAction,
 } from './design-files/pluginFolderActions';
@@ -8669,6 +8670,11 @@ export function ProjectView({
               onBlur={handleChatResizeBlur}
             />
           )
+        ) : null}
+        {currentProject.metadata?.kind === 'flutter' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', minHeight: 220, flex: '0 0 auto', maxHeight: '55%' }}>
+            <FlutterPreviewPanel projectId={project.id} />
+          </div>
         ) : null}
         <FileWorkspace
           projectId={project.id}

@@ -7,6 +7,7 @@
 // sideloaded APK requires the phone to allow unknown sources — a one-time
 // device setting, surfaced in the UI.
 
+import { execFile } from 'node:child_process';
 import path from 'node:path';
 import type { NetworkInterfaceInfo } from 'node:os';
 import type { Exec } from './flutter-device.js';
@@ -26,8 +27,6 @@ export const RELEASE_APK_REL = 'build/app/outputs/flutter-apk/app-release.apk';
 function defaultExec(): Exec {
   return (command, args) =>
     new Promise((resolve, reject) => {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
-      const { execFile } = require('node:child_process') as typeof import('node:child_process');
       execFile(command, args, { timeout: 600_000 }, (err, stdout, stderr) => {
         if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
           reject(new FlutterInstallError('`flutter` not found — is the SDK on PATH?', 400));
