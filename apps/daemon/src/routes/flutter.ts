@@ -166,7 +166,20 @@ export function registerFlutterRoutes(app: Express, ctx: RegisterFlutterRoutesDe
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
       res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      if (upstream.body) {
+      const prefix = `/api/projects/${encodeURIComponent(projectId)}/flutter/preview/app/`;
+      if (ct && ct.includes('text/html')) {
+        // Flutter's index.html ships `<base href="/">`; served under the proxy
+        // prefix that makes every asset (main.dart.js, canvaskit/*, flutter
+        // bootstrap) resolve at the site root and 404 -> blank canvas. Rewrite
+        // the base href to the proxy prefix so assets load. HTML is small, so
+        // buffering is fine.
+        const html = (await upstream.text()).replace(
+          /<base href="\/"\s*\/?>/i,
+          `<base href="${prefix}">`,
+        );
+        res.setHeader('content-length', Buffer.byteLength(html));
+        res.end(html);
+      } else if (upstream.body) {
         Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
       } else {
         res.end();
