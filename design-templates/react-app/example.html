@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>React App Prototype — Launch Tracker</title>
+<!--
+  Single-file React prototype seed. React loads through the pinned CDN ESM
+  import map; JSX is compiled in-browser by pinned Babel standalone. No build
+  step, no second file — click-to-edit and export keep working.
+-->
+<style>
+  /* ── 1. Design tokens — map these to the active DESIGN.md ─────────────── */
+  :root {
+    color-scheme: dark;
+    --bg: #0b0d12;
+    --surface: #141823;
+    --border: rgba(247, 251, 255, 0.1);
+    --ink: #f7fbff;
+    --ink-soft: rgba(247, 251, 255, 0.62);
+    --accent: #63fe13;
+    --font-sans: 'Albert Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-sans); }
+  #root { max-width: 860px; margin: 0 auto; padding: 48px 24px 96px; }
+
+  .app-header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 32px; }
+  .kicker { font-size: 12px; letter-spacing: 0.38em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin: 0 0 10px; }
+  h1 { margin: 0; font-size: clamp(28px, 5vw, 44px); letter-spacing: -0.02em; line-height: 1.05; }
+  .badge { font-family: var(--font-mono); font-size: 12px; color: var(--ink-soft); border: 1px solid var(--border); padding: 6px 12px; border-radius: 999px; white-space: nowrap; }
+
+  .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 28px; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+  .stat-card .value { font-family: var(--font-mono); font-size: 30px; font-weight: 700; }
+  .stat-card .label { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-soft); margin-top: 6px; }
+
+  .filters { display: flex; gap: 8px; margin-bottom: 16px; }
+  .filters button { background: transparent; border: 1px solid var(--border); color: var(--ink-soft); font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 999px; cursor: pointer; }
+  .filters button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+  .task-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .task { display: flex; align-items: center; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; }
+  .task input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+  .task .title { flex: 1; }
+  .task[data-done="true"] .title { color: var(--ink-soft); text-decoration: line-through; }
+  .task .owner { font-family: var(--font-mono); font-size: 12px; color: var(--ink-soft); }
+  .empty { border: 1px dashed var(--border); border-radius: var(--radius); padding: 32px; text-align: center; color: var(--ink-soft); }
+
+  .add-form { display: flex; gap: 8px; margin-top: 16px; }
+  .add-form input { flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--ink); font: inherit; padding: 12px 16px; }
+  .add-form input:focus { outline: 1px solid var(--accent); }
+  .add-form button { background: var(--accent); border: 0; border-radius: var(--radius); color: #0b0d12; font: inherit; font-weight: 700; padding: 12px 20px; cursor: pointer; }
+
+  @media (max-width: 640px) {
+    .stat-row { grid-template-columns: 1fr; }
+    .app-header { flex-direction: column; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://cdn.jsdelivr.net/npm/react@18.3.1/+esm",
+    "react-dom/client": "https://cdn.jsdelivr.net/npm/react-dom@18.3.1/client/+esm"
+  }
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.4/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-type="module" data-presets="react">
+import React from "react";
+import ReactDOMClient from "react-dom/client";
+// CDN CJS→ESM bridge only guarantees default exports — destructure hooks here.
+const { useState, useMemo } = React;
+const { createRoot } = ReactDOMClient;
+
+// ── 2. Data — inline seed data, no fetches ────────────────────────────────
+const INITIAL_TASKS = [
+  { id: 1, title: "Lock landing-page hero copy", owner: "MK", done: true },
+  { id: 2, title: "Ship pricing table A/B variant", owner: "JT", done: false },
+  { id: 3, title: "QA checkout on mobile Safari", owner: "RS", done: false },
+  { id: 4, title: "Draft launch-day announcement", owner: "MK", done: false },
+];
+const FILTERS = ["All", "Open", "Done"];
+
+// ── 3. Leaf components — stateless, prop-driven ───────────────────────────
+function StatCard({ value, label }) {
+  return (
+    <div className="stat-card">
+      <div className="value">{value}</div>
+      <div className="label">{label}</div>
+    </div>
+  );
+}
+
+function TaskItem({ task, onToggle }) {
+  return (
+    <li className="task" data-done={task.done}>
+      <input
+        type="checkbox"
+        checked={task.done}
+        onChange={() => onToggle(task.id)}
+        aria-label={`Mark "${task.title}" ${task.done ? "open" : "done"}`}
+      />
+      <span className="title">{task.title}</span>
+      <span className="owner">{task.owner}</span>
+    </li>
+  );
+}
+
+// ── 4. Composite components — assemble leaves via props ───────────────────
+function TaskList({ tasks, onToggle }) {
+  if (tasks.length === 0) {
+    return <div className="empty">Nothing here — add a task below or switch filters.</div>;
+  }
+  return (
+    <ul className="task-list">
+      {tasks.map((task) => (
+        <TaskItem key={task.id} task={task} onToggle={onToggle} />
+      ))}
+    </ul>
+  );
+}
+
+function AddTaskForm({ onAdd }) {
+  const [title, setTitle] = useState("");
+  const submit = (event) => {
+    event.preventDefault();
+    if (!title.trim()) return;
+    onAdd(title.trim());
+    setTitle("");
+  };
+  return (
+    <form className="add-form" onSubmit={submit}>
+      <input
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        placeholder="Add a launch task…"
+        aria-label="New task title"
+      />
+      <button type="submit">Add</button>
+    </form>
+  );
+}
+
+// ── 5. App — the single state owner ───────────────────────────────────────
+function App() {
+  const [tasks, setTasks] = useState(INITIAL_TASKS);
+  const [filter, setFilter] = useState("All");
+
+  const doneCount = useMemo(() => tasks.filter((t) => t.done).length, [tasks]);
+  const visible = useMemo(() => {
+    if (filter === "Open") return tasks.filter((t) => !t.done);
+    if (filter === "Done") return tasks.filter((t) => t.done);
+    return tasks;
+  }, [tasks, filter]);
+
+  const toggleTask = (id) =>
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  const addTask = (title) =>
+    setTasks((prev) => [...prev, { id: Date.now(), title, owner: "ME", done: false }]);
+
+  return (
+    <>
+      <header className="app-header" data-od-id="header">
+        <div>
+          <p className="kicker">React App Prototype</p>
+          <h1>Launch Tracker</h1>
+        </div>
+        <span className="badge">React 18 · single file</span>
+      </header>
+
+      <section className="stat-row" data-od-id="stats" aria-label="Progress">
+        <StatCard value={tasks.length} label="Total tasks" />
+        <StatCard value={doneCount} label="Done" />
+        <StatCard value={tasks.length - doneCount} label="Open" />
+      </section>
+
+      <section data-od-id="tasks" aria-label="Tasks">
+        <div className="filters" role="group" aria-label="Filter tasks">
+          {FILTERS.map((name) => (
+            <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <TaskList tasks={visible} onToggle={toggleTask} />
+        <AddTaskForm onAdd={addTask} />
+      </section>
+    </>
+  );
+}
+
+// ── 6. Mount — exactly one root ───────────────────────────────────────────
+createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

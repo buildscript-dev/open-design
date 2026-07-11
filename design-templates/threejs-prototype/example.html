@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Three.js Prototype — Product Turntable</title>
+<!--
+  Single-file three.js scene scaffold. three.js loads through the pinned CDN
+  ESM import map below (same CDN sibling templates use for Chart.js); every
+  other asset is inline. Open Design renders this in powered-preview mode
+  because three's WebGLRenderer calls getContext('webgl2').
+-->
+<style>
+  :root { color-scheme: dark; --bg: #05070d; --ink: #f7fbff; --accent: #63fe13; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; font-family: 'Albert Sans', system-ui, -apple-system, sans-serif; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: flex-start; justify-content: flex-end; padding: 6vw;
+    pointer-events: none; color: var(--ink); z-index: 2;
+  }
+  .kicker {
+    font-size: clamp(12px, 1.2vw, 15px); letter-spacing: 0.42em; text-transform: uppercase;
+    color: var(--accent); margin: 0 0 18px; font-weight: 600;
+  }
+  h1 {
+    margin: 0; font-size: clamp(38px, 7.5vw, 104px); line-height: 0.94;
+    font-weight: 800; letter-spacing: -0.03em; max-width: 14ch;
+    text-shadow: 0 2px 40px rgba(0,0,0,0.45);
+  }
+  p.sub { margin: 20px 0 0; font-size: clamp(15px, 1.6vw, 20px); max-width: 44ch; color: rgba(247,251,255,0.72); }
+  .badge {
+    position: fixed; top: 6vw; right: 6vw; z-index: 2; pointer-events: none;
+    font-size: 12px; letter-spacing: 0.28em; text-transform: uppercase;
+    color: rgba(247,251,255,0.55); border: 1px solid rgba(247,251,255,0.18);
+    padding: 8px 14px; border-radius: 999px; backdrop-filter: blur(6px);
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="badge" id="badge">3D · Loading…</div>
+<div class="overlay" data-od-id="hero-overlay">
+  <p class="kicker">Three.js Prototype</p>
+  <h1>Drag it. It's real 3D.</h1>
+  <p class="sub">A product turntable rendered live with three.js — orbit controls, three-point lighting, soft shadows, all in one file.</p>
+</div>
+<script type="module">
+const badge = document.getElementById('badge');
+try {
+  // ── Imports (resolved by the pinned import map above) ──────────────────
+  const THREE = await import('three');
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+
+  // ── Renderer ────────────────────────────────────────────────────────────
+  const canvas = document.getElementById('stage');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+  // ── Scene, camera, controls ─────────────────────────────────────────────
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x05070d);
+  scene.fog = new THREE.Fog(0x05070d, 8, 18);
+
+  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 60);
+  camera.position.set(3.4, 2.0, 4.6);
+
+  const controls = new OrbitControls(camera, canvas);
+  controls.target.set(0, 0.9, 0);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.minDistance = 2.5;
+  controls.maxDistance = 10;
+  controls.maxPolarAngle = Math.PI * 0.52;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.8;
+  // User drag overrides the turntable.
+  controls.addEventListener('start', () => { controls.autoRotate = false; });
+
+  // ── Lighting: hemisphere fill + shadow-casting key + accent rim ─────────
+  scene.add(new THREE.HemisphereLight(0x8fa3c9, 0x0a0e18, 0.55));
+
+  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  key.position.set(4, 6, 3);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 20;
+  key.shadow.bias = -0.0004;
+  scene.add(key);
+
+  const rim = new THREE.PointLight(0x63fe13, 14, 12); // brand accent rim
+  rim.position.set(-3, 2.4, -2.5);
+  scene.add(rim);
+
+  // ── Hero object: replace this block with the brief's product/geometry ───
+  const hero = new THREE.Mesh(
+    new THREE.TorusKnotGeometry(0.7, 0.24, 240, 40),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xb9c4e2, metalness: 0.85, roughness: 0.28,
+      clearcoat: 0.6, clearcoatRoughness: 0.3,
+    }),
+  );
+  hero.position.y = 1.05;
+  hero.castShadow = true;
+  scene.add(hero);
+
+  const pedestal = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.55, 0.65, 0.18, 48),
+    new THREE.MeshStandardMaterial({ color: 0x131a2b, metalness: 0.2, roughness: 0.7 }),
+  );
+  pedestal.position.y = 0.09;
+  pedestal.castShadow = true;
+  pedestal.receiveShadow = true;
+  scene.add(pedestal);
+
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(9, 64),
+    new THREE.MeshStandardMaterial({ color: 0x0a0e18, roughness: 0.95 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // ── Resize ──────────────────────────────────────────────────────────────
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ── Animation loop + FPS badge ──────────────────────────────────────────
+  let frames = 0, acc = 0, last = performance.now();
+  renderer.setAnimationLoop((now) => {
+    hero.rotation.y += 0.0025;
+    controls.update();
+    renderer.render(scene, camera);
+    frames++; acc += now - last; last = now;
+    if (acc > 500) {
+      badge.textContent = '3D · three.js · ' + Math.round(frames * 1000 / acc) + 'fps';
+      frames = 0; acc = 0;
+    }
+  });
+} catch (err) {
+  // CDN unreachable or WebGL unavailable — degrade to a readable message.
+  badge.textContent = '3D unavailable';
+  console.error('three.js scene failed to boot:', err);
+}
+</script>
+</body>
+</html>
