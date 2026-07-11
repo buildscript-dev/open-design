@@ -593,6 +593,7 @@ import { registerDeployRoutes, registerDeploymentCheckRoutes } from './routes/de
 import { registerBackendRoutes } from './routes/backend.js';
 import { registerPublishRoutes } from './routes/publish.js';
 import { registerFlutterRoutes } from './routes/flutter.js';
+import { registerRemoteRoutes, remoteAccessMiddleware, refreshRemoteAccessCache } from './routes/remote.js';
 import { backendPromptBlock, readBackendConfig } from './integrations/supabase.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerProjectRoutes, registerProjectArtifactRoutes, registerProjectFileRoutes, registerProjectUploadRoutes } from './routes/project/index.js';
@@ -1989,6 +1990,11 @@ export async function startServer({
   // (registered before the global parser so it claims the body first).
   app.use('/api/brands/:id/extract-from-html', express.json({ limit: '32mb' }));
   app.use(express.json({ limit: '4mb' }));
+  // Remote-access gate: localhost is always allowed; a non-localhost caller
+  // needs remote access enabled + the paired token. Registered before any /api
+  // route so it protects all of them. See routes/remote.ts.
+  app.use(remoteAccessMiddleware);
+  void refreshRemoteAccessCache();
   const projectPreviewScopes = createProjectPreviewScopeRegistry();
 
   // Plan §3.K1 — bearer-token middleware.
@@ -3041,6 +3047,7 @@ export async function startServer({
   };
   registerPublishRoutes(app, { http: httpDeps, projects: flutterProjectsDeps });
   registerFlutterRoutes(app, { http: httpDeps, projects: flutterProjectsDeps });
+  registerRemoteRoutes(app, { http: httpDeps });
   registerFinalizeRoutes(app, {
     db,
     http: httpDeps,
