@@ -4404,4 +4404,12 @@ export interface Dict {
   'settings.publishValidateOk': string;
   'settings.publishDone': string;
   'settings.publishFailed': string;
+  'settings.flutterPreviewTitle': string;
+  'settings.flutterPreviewReady': string;
+  'settings.flutterPreviewStarting': string;
+  'settings.flutterPreviewNotRunning': string;
+  'settings.flutterPreviewError': string;
+  'settings.flutterPreviewStart': string;
+  'settings.flutterPreviewStop': string;
+  'settings.flutterPreviewRestart': string;
 }

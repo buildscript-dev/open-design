@@ -1677,6 +1677,32 @@ export async function provisionBackend(
   return backendJson<BackendProvisionResponse>(resp);
 }
 
+// ---- Flutter live preview -------------------------------------------------
+// Mirrors /api/projects/:id/flutter/preview. The daemon runs a managed
+// `flutter run` web-server and proxies it; `url` is the proxied path the
+// device-framed iframe loads.
+
+import type { FlutterPreviewResponse } from '@open-design/contracts';
+
+export async function getFlutterPreview(projectId: string): Promise<FlutterPreviewResponse> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/flutter/preview`);
+  return backendJson<FlutterPreviewResponse>(resp);
+}
+
+export async function startFlutterPreview(projectId: string): Promise<FlutterPreviewResponse> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/flutter/preview`, { method: 'POST' });
+  return backendJson<FlutterPreviewResponse>(resp);
+}
+
+export async function restartFlutterPreview(projectId: string): Promise<FlutterPreviewResponse> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/flutter/preview/restart`, { method: 'POST' });
+  return backendJson<FlutterPreviewResponse>(resp);
+}
+
+export async function stopFlutterPreview(projectId: string): Promise<void> {
+  await fetch(`/api/projects/${encodeURIComponent(projectId)}/flutter/preview`, { method: 'DELETE' });
+}
+
 // ---- Project Play publishing config (Google Play) --------------------------
 // Mirrors /api/projects/:id/publish/android/config. Responses are redacted
 // by the daemon (package name + boolean flag only); this client never sees

@@ -14,7 +14,11 @@ export type ProjectKind =
   | 'brand'
   | 'image'
   | 'video'
-  | 'audio';
+  | 'audio'
+  // A first-class Flutter application: the agent scaffolds via `flutter create`
+  // (flutter-app skill), the daemon runs a managed `flutter run` web-server for a
+  // live device-framed preview, and it ships to Play / a physical device.
+  | 'flutter';
 
 export type MediaAspect = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
 

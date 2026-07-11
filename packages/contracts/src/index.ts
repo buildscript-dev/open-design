@@ -12,6 +12,7 @@ export * from './api/chat.js';
 export * from './api/community.js';
 export * from './api/context.js';
 export * from './api/connectors.js';
+export * from './api/flutter.js';
 export * from './api/comments.js';
 export * from './api/connectionTest.js';
 export * from './api/export.js';

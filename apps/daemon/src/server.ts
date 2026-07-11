@@ -592,6 +592,7 @@ import { registerDesignSystemToolRoutes } from './routes/design-system-tool.js';
 import { registerDeployRoutes, registerDeploymentCheckRoutes } from './routes/deploy.js';
 import { registerBackendRoutes } from './routes/backend.js';
 import { registerPublishRoutes } from './routes/publish.js';
+import { registerFlutterRoutes } from './routes/flutter.js';
 import { backendPromptBlock, readBackendConfig } from './integrations/supabase.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerProjectRoutes, registerProjectArtifactRoutes, registerProjectFileRoutes, registerProjectUploadRoutes } from './routes/project/index.js';
@@ -3032,15 +3033,14 @@ export async function startServer({
     projectStore: projectStoreDeps,
   });
   registerBackendRoutes(app, { http: httpDeps });
-  registerPublishRoutes(app, {
-    http: httpDeps,
-    projects: {
-      projectsRoot: PROJECTS_DIR,
-      getMetadata: (id) => {
-        try { return getProject(db, id)?.metadata ?? undefined; } catch { return undefined; }
-      },
+  const flutterProjectsDeps = {
+    projectsRoot: PROJECTS_DIR,
+    getMetadata: (id: string) => {
+      try { return getProject(db, id)?.metadata ?? undefined; } catch { return undefined; }
     },
-  });
+  };
+  registerPublishRoutes(app, { http: httpDeps, projects: flutterProjectsDeps });
+  registerFlutterRoutes(app, { http: httpDeps, projects: flutterProjectsDeps });
   registerFinalizeRoutes(app, {
     db,
     http: httpDeps,

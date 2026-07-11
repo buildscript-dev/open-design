@@ -714,6 +714,11 @@ function kindDetailLines(
       `- **fidelity**: ${metadata.fidelity ?? '(unknown — ask: wireframe vs high-fidelity)'}`,
     );
   }
+  if (metadata.kind === 'flutter') {
+    out.push(
+      '- **flutter app project**: build a real Flutter application via the `flutter-app` skill (`flutter create` under `app/`, theme from `DESIGN.md`), previewed in iPhone + Android device frames (device_preview, no emulator) via `flutter build web --no-web-resources-cdn`.',
+    );
+  }
   if (metadata.kind === 'deck') {
     out.push(
       `- **slideCount**: ${metadata.slideCount ?? '(unknown — ask only if the Active plugin / Plugin inputs block does not already include slideCount)'}`,

@@ -1,0 +1,165 @@
+// Flutter live-preview routes. The daemon owns the `flutter run` web-server
+// (start/stop/status/hot-restart) and watches app/lib for changes to auto
+// hot-restart, so edits show up live. The served port is proxied elsewhere with
+// the cross-origin-isolation headers CanvasKit needs.
+
+import type { Express, Request, Response } from 'express';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { FlutterPreviewResponse } from '@open-design/contracts';
+import { resolveProjectDir } from '../projects.js';
+import {
+  getPreview,
+  hotRestart,
+  startPreview,
+  stopPreview,
+  type FlutterPreview,
+} from '../integrations/flutter-preview.js';
+
+export interface RegisterFlutterRoutesDeps {
+  http: {
+    sendApiError: (res: Response, status: number, code: string, message: string) => unknown;
+  };
+  projects: {
+    projectsRoot: string;
+    getMetadata: (projectId: string) => unknown;
+  };
+}
+
+// Ask the OS for a free TCP port (bind :0, read it back, release).
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+// Per-project file watcher: any change under app/lib triggers a debounced hot
+// restart. Kept beside the preview process so stop() can close it.
+const watchers = new Map<string, fs.FSWatcher>();
+const debounces = new Map<string, ReturnType<typeof setTimeout>>();
+
+function watchForHotRestart(projectId: string, appDir: string): void {
+  const libDir = path.join(appDir, 'lib');
+  if (watchers.has(projectId) || !fs.existsSync(libDir)) return;
+  const watcher = fs.watch(libDir, { recursive: true }, () => {
+    const prev = debounces.get(projectId);
+    if (prev) clearTimeout(prev);
+    debounces.set(projectId, setTimeout(() => hotRestart(projectId), 250));
+  });
+  watchers.set(projectId, watcher);
+}
+
+function stopWatching(projectId: string): void {
+  watchers.get(projectId)?.close();
+  watchers.delete(projectId);
+  const d = debounces.get(projectId);
+  if (d) clearTimeout(d);
+  debounces.delete(projectId);
+}
+
+function toResponse(projectId: string, preview: FlutterPreview | null): FlutterPreviewResponse {
+  if (!preview) return { projectId, port: 0, status: 'none', url: '' };
+  return {
+    projectId,
+    port: preview.port,
+    status: preview.status,
+    // The proxied path (COOP/COEP injected) the iframe loads; relative so it
+    // works through the web app's /api proxy to the daemon.
+    url: `/api/projects/${encodeURIComponent(projectId)}/flutter/preview/app/`,
+    ...(preview.error ? { error: preview.error } : {}),
+  };
+}
+
+export function registerFlutterRoutes(app: Express, ctx: RegisterFlutterRoutesDeps) {
+  const { sendApiError } = ctx.http;
+
+  const appDirOf = (projectId: string): string => {
+    const dir = resolveProjectDir(ctx.projects.projectsRoot, projectId, ctx.projects.getMetadata(projectId));
+    return path.join(dir, 'app');
+  };
+
+  app.post('/api/projects/:id/flutter/preview', async (req, res) => {
+    try {
+      const appDir = appDirOf(req.params.id);
+      if (!fs.existsSync(appDir)) {
+        return sendApiError(res, 404, 'NOT_FOUND', 'No Flutter app/ directory yet — scaffold the app first.');
+      }
+      const running = getPreview(req.params.id);
+      if (running && running.status !== 'stopped' && running.status !== 'error') {
+        return res.json(toResponse(req.params.id, running));
+      }
+      const port = await freePort();
+      const preview = startPreview({ projectId: req.params.id, appDir, port });
+      watchForHotRestart(req.params.id, appDir);
+      res.json(toResponse(req.params.id, preview));
+    } catch (err) {
+      sendApiError(res, 500, 'INTERNAL_ERROR', String((err as Error)?.message || err));
+    }
+  });
+
+  app.get('/api/projects/:id/flutter/preview', (req, res) => {
+    res.json(toResponse(req.params.id, getPreview(req.params.id)));
+  });
+
+  app.post('/api/projects/:id/flutter/preview/restart', (req, res) => {
+    const ok = hotRestart(req.params.id);
+    if (!ok) return sendApiError(res, 409, 'CONFLICT', 'No running preview to restart.');
+    res.json(toResponse(req.params.id, getPreview(req.params.id)));
+  });
+
+  app.delete('/api/projects/:id/flutter/preview', (req, res) => {
+    stopWatching(req.params.id);
+    const stopped = stopPreview(req.params.id);
+    res.json({ ok: stopped, ...toResponse(req.params.id, null) });
+  });
+
+  // Proxy the flutter dev-server through the daemon, injecting the cross-origin
+  // isolation headers CanvasKit needs (SharedArrayBuffer/wasm workers). The web
+  // preview iframe points at this path; the raw dev-server omits these headers,
+  // so a direct iframe of localhost:<port> would fail to load CanvasKit.
+  const proxy = async (req: Request, res: Response) => {
+    const projectId = String(req.params.id);
+    const preview = getPreview(projectId);
+    if (!preview || preview.status !== 'ready') {
+      return sendApiError(res, 503, 'UNAVAILABLE', 'Flutter preview is not running/ready.');
+    }
+    // Express 5 named wildcard: `*rest` captures the remainder as an array.
+    const restParam = (req.params as Record<string, unknown>).rest;
+    const rest = Array.isArray(restParam) ? restParam.join('/') : String(restParam ?? '');
+    const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const target = `http://localhost:${preview.port}/${rest}${query}`;
+    try {
+      // Preview serving is GET/HEAD (static Flutter web assets); no body to
+      // forward, which keeps the proxy simple and stream-only.
+      const accept = req.headers.accept;
+      const upstream = await fetch(target, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: { accept: (Array.isArray(accept) ? accept[0] : accept) ?? '*/*' },
+      });
+      res.status(upstream.status);
+      const ct = upstream.headers.get('content-type');
+      if (ct) res.setHeader('content-type', ct);
+      // The isolation headers — the whole point of proxying.
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      if (upstream.body) {
+        Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
+      } else {
+        res.end();
+      }
+    } catch (err) {
+      sendApiError(res, 502, 'BAD_GATEWAY', `Preview proxy failed: ${(err as Error).message}`);
+    }
+  };
+  app.all('/api/projects/:id/flutter/preview/app', proxy);
+  app.all('/api/projects/:id/flutter/preview/app/*rest', proxy);
+}

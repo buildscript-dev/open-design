@@ -1311,6 +1311,11 @@ function renderMetadataBlock(
       `- **fidelity**: ${metadata.fidelity ?? '(unknown — ask: wireframe vs high-fidelity)'}`,
     );
   }
+  if (metadata.kind === 'flutter') {
+    lines.push(
+      '- **flutter app project**: build a real Flutter application, not an HTML prototype. Use the `flutter-app` skill: `flutter create` the app under `app/`, feature-first architecture, theme from `DESIGN.md`, then `flutter build web --release --no-web-resources-cdn --dart-define=OD_PREVIEW=true` wrapped in `device_preview` so it previews inside iPhone + Android device frames (no emulator). The OD-managed `flutter run` web-server drives the live preview; keep `app/lib/**` hot-restart friendly.',
+    );
+  }
   if (metadata.kind === 'deck') {
     lines.push(
       `- **slideCount**: ${metadata.slideCount ?? '(unknown — ask only if the Active plugin / Plugin inputs block does not already include slideCount)'}`,

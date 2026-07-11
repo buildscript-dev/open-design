@@ -1,0 +1,41 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+}
+
+.badge {
+  font-size: 13px;
+  color: var(--text-muted, #888);
+}
+
+.badge.ready {
+  color: var(--ok, #16a34a);
+}
+
+.badge.error {
+  color: var(--danger, #dc2626);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--surface, #fff);
+}

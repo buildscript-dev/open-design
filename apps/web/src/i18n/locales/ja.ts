@@ -4262,4 +4262,12 @@ export const ja: Dict = {
   'settings.publishValidateOk': 'Validation passed.',
   'settings.publishDone': 'Published to {track}.',
   'settings.publishFailed': 'Publish failed.',
+  'settings.flutterPreviewTitle': 'Flutter live preview',
+  'settings.flutterPreviewReady': 'Live',
+  'settings.flutterPreviewStarting': 'Starting Flutter dev server…',
+  'settings.flutterPreviewNotRunning': 'Preview not running',
+  'settings.flutterPreviewError': 'Preview error',
+  'settings.flutterPreviewStart': 'Start preview',
+  'settings.flutterPreviewStop': 'Stop',
+  'settings.flutterPreviewRestart': 'Hot restart',
 };

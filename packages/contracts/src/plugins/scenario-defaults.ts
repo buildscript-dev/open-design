@@ -66,6 +66,9 @@ export const DEFAULT_SCENARIO_PLUGIN_BY_KIND: Record<ProjectKind, DefaultScenari
   image:     'od-media-generation',
   video:     'od-media-generation',
   audio:     'od-media-generation',
+  // Flutter apps are real code projects; the generic new-generation seed fits
+  // (the flutter-app skill supplies the app-specific scaffolding).
+  flutter:   'od-new-generation',
   other:     'od-new-generation',
 };
 
