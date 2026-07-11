@@ -369,6 +369,7 @@ import { classifyRunFailure, isResumableFailure } from './run-failure-classifica
 import { decideSafeRunRetry } from './run-retry-policy.js';
 import {
   amrUserIdForRunAnalytics,
+  scanRunEventsForUsageAnalytics,
 } from './run-analytics-observability.js';
 import {
   createRunArtifactBaselines,
@@ -589,6 +590,9 @@ import { registerXaiRoutes } from './routes/xai.js';
 import { registerLiveArtifactRoutes } from './routes/live-artifact.js';
 import { registerDesignSystemToolRoutes } from './routes/design-system-tool.js';
 import { registerDeployRoutes, registerDeploymentCheckRoutes } from './routes/deploy.js';
+import { registerBackendRoutes } from './routes/backend.js';
+import { registerPublishRoutes } from './routes/publish.js';
+import { backendPromptBlock, readBackendConfig } from './integrations/supabase.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerProjectRoutes, registerProjectArtifactRoutes, registerProjectFileRoutes, registerProjectUploadRoutes } from './routes/project/index.js';
 import { registerVelaRoutes } from './routes/vela.js';
@@ -598,6 +602,7 @@ import { EmptyTranscriptError, synthesizeHandoffPrompt } from './handoff-design.
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerRunRoutes } from './routes/runs.js';
+import { registerRunGroupRoutes } from './routes/run-groups.js';
 import { registerTerminalRoutes } from './routes/terminal.js';
 import { createTerminalService } from './terminals.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
@@ -3026,6 +3031,16 @@ export async function startServer({
     deploy: deployDeps,
     projectStore: projectStoreDeps,
   });
+  registerBackendRoutes(app, { http: httpDeps });
+  registerPublishRoutes(app, {
+    http: httpDeps,
+    projects: {
+      projectsRoot: PROJECTS_DIR,
+      getMetadata: (id) => {
+        try { return getProject(db, id)?.metadata ?? undefined; } catch { return undefined; }
+      },
+    },
+  });
   registerFinalizeRoutes(app, {
     db,
     http: httpDeps,
@@ -3413,6 +3428,17 @@ export async function startServer({
       typeof projectId === 'string' && projectId
         ? getProject(db, projectId)
         : null;
+    // Connected backend (Supabase) → concise <project-backend> block so the
+    // agent wires prototypes against it. backendPromptBlock only ever reads
+    // url + anonKey; the service-role key never enters a prompt.
+    let projectBackendBlock = null;
+    if (typeof projectId === 'string' && projectId) {
+      try {
+        projectBackendBlock = backendPromptBlock(await readBackendConfig(projectId), projectId);
+      } catch (err) {
+        console.warn('[backend] readBackendConfig failed', err);
+      }
+    }
     let appConfigForPrompt = null;
     try {
       appConfigForPrompt = await readAppConfig(RUNTIME_DATA_DIR);
@@ -3968,6 +3994,7 @@ export async function startServer({
       executionProfile: executionProfileFromStreamFormat(streamFormat),
       ...(pluginBlock ? { pluginBlock } : {}),
       ...(activeStageBlocks ? { activeStageBlocks } : {}),
+      ...(projectBackendBlock ? { projectBackendBlock } : {}),
       userInstructions,
     });
     // The chat handler also needs to know where the active skill lives
@@ -6300,6 +6327,24 @@ export async function startServer({
         projectRoot: PROJECT_ROOT,
         chatAgentId: typeof agentId === 'string' ? agentId : null,
         chatModel: typeof safeModel === 'string' ? safeModel : null,
+        // BYOK runs carry their provider config on the request only (the
+        // daemon never persists it). Snapshot it for the extractor so the
+        // memory pass hits the same vendor/key/baseUrl the chat turn used,
+        // instead of falling through to env/media-config defaults that are
+        // wrong for BYOK (#5162). Model stays empty: pickProvider() picks
+        // the per-protocol fast default on stock hosts and follows
+        // `chatModel` (above) on third-party endpoints.
+        chatProvider:
+          byokOpenCodeProvider && byokProvider && typeof byokProvider === 'object'
+            ? {
+                provider: byokProvider.protocol,
+                apiKey: typeof byokProvider.apiKey === 'string' ? byokProvider.apiKey : '',
+                baseUrl: typeof byokProvider.baseUrl === 'string' ? byokProvider.baseUrl : '',
+                apiVersion:
+                  typeof byokProvider.apiVersion === 'string' ? byokProvider.apiVersion : '',
+                model: '',
+              }
+            : null,
         // Scope the extractor's duplicate-turn de-dup to this conversation, so a
         // re-fired turn collapses but an identical (message, reply) in another
         // conversation is still examined.
@@ -7909,6 +7954,19 @@ export async function startServer({
       pinAssistantMessageOnRunCreate,
       reconcileAssistantMessageOnRunEnd,
     },
+  });
+
+  registerRunGroupRoutes(app, {
+    db,
+    design,
+    http: httpDeps,
+    agents: { getAgentDef },
+    chat: { startChatRun },
+    messages: {
+      pinAssistantMessageOnRunCreate,
+      reconcileAssistantMessageOnRunEnd,
+    },
+    lifecycle: { isDaemonShuttingDown: () => daemonShuttingDown },
   });
 
   // Each routine fire resolves an agent, prepares project/conversation state,

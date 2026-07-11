@@ -1041,7 +1041,10 @@
   height: 22px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--bg-subtle);
+  /* Off-state track uses the strong border token (matching .toggle-row-switch)
+     so the control stays visible against dark panel surfaces — --bg-subtle is
+     near-identical to --bg-panel in dark theme (#5298). */
+  background: var(--border-strong);
   transition:
     background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
     border-color 140ms cubic-bezier(0.23, 1, 0.32, 1);

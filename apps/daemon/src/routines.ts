@@ -285,11 +285,15 @@ function tzOffsetMinutes(timezone: string, at: Date): number {
 // ---------- next-fire calculation ----------
 
 export function nextHourlyRunAt(minute: number, now = new Date()): Date {
+  // Use UTC math so "minute M of the hour" (and the scheduled-slot epoch
+  // derived from it) is host-timezone independent. Local-time math breaks on
+  // fractional-offset zones (e.g. Asia/Kolkata +05:30), where local minute M
+  // is not UTC minute M.
   const next = new Date(now);
-  next.setSeconds(0, 0);
-  next.setMinutes(minute);
+  next.setUTCSeconds(0, 0);
+  next.setUTCMinutes(minute);
   if (next.getTime() <= now.getTime()) {
-    next.setHours(next.getHours() + 1);
+    next.setTime(next.getTime() + 60 * 60_000);
   }
   return next;
 }

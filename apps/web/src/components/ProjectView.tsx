@@ -213,12 +213,14 @@ import { filterImplicitProducedFiles } from '../produced-files';
 import { AvatarMenu } from './AvatarMenu';
 import { EntrySettingsMenu } from './EntrySettingsMenu';
 import { HandoffButton } from './HandoffButton';
+import { OpenTerminalButton } from './OpenTerminalButton';
 import { Icon } from './Icon';
 import { localizePluginTitle } from './plugins-home/localization';
 import { DesignSystemPicker } from './DesignSystemPicker';
 import { PluginDetailsModal } from './PluginDetailsModal';
 import { DesignSystemPreviewModal } from './DesignSystemPreviewModal';
 import { ChatPane } from './ChatPane';
+import { RunGroupCompare, useRunGroupCompare } from './workspace/RunGroupCompare';
 import type { QuestionFormOpenRequest } from './AssistantMessage';
 import type { ChatSendMeta } from './ChatComposer';
 import {
@@ -6964,6 +6966,22 @@ export function ProjectView({
     [project.id],
   );
 
+  // Parallel run groups ("Compare agents"). State lives here — not inside the
+  // composer-footer component — because ChatPane (and everything rendered in
+  // its composer footer) is keyed by the active conversation id and remounts
+  // on every switch; the comparison must survive opening a variant.
+  const runGroupCompare = useRunGroupCompare(project.id);
+  const handleOpenRunGroupConversation = useCallback(
+    (conversationId: string) => {
+      // The daemon created the variant conversations server-side, so refresh
+      // the local list (ensuring the target is present) before selecting.
+      void refreshConversationsForProgrammaticBrandRetry(conversationId).then(() => {
+        handleSelectConversation(conversationId);
+      });
+    },
+    [refreshConversationsForProgrammaticBrandRetry, handleSelectConversation],
+  );
+
   const handleDeleteConversation = useCallback(
     async (id: string) => {
       const ok = await deleteConversationApi(project.id, id);
@@ -7824,6 +7842,7 @@ export function ProjectView({
             details: null,
             tone: 'error',
             ttlMs: 7000,
+            scope: 'chat-pane',
           });
           return { status: 'handled' };
         }
@@ -7846,6 +7865,7 @@ export function ProjectView({
             details: null,
             tone: 'error',
             ttlMs: 6000,
+            scope: 'chat-pane',
           });
           return { status: 'handled' };
         }
@@ -7875,6 +7895,7 @@ export function ProjectView({
             details: null,
             tone: 'error',
             ttlMs: 5000,
+            scope: 'chat-pane',
           });
           return;
         }
@@ -7923,6 +7944,7 @@ export function ProjectView({
         details: t('chat.brandBrowserAssistDownloadGuideDetails'),
         tone: 'error',
         ttlMs: 7000,
+        scope: 'chat-pane',
       });
     })()
       .catch((err) => {
@@ -7932,6 +7954,7 @@ export function ProjectView({
           details: null,
           tone: 'error',
           ttlMs: 5000,
+          scope: 'chat-pane',
         });
       })
       .finally(() => {
@@ -8361,6 +8384,13 @@ export function ProjectView({
   // not in the top-right header.
   const executionControls = (
     <>
+      {config.mode === 'daemon' ? (
+        <RunGroupCompare
+          agents={agents}
+          controller={runGroupCompare}
+          onOpenConversation={handleOpenRunGroupConversation}
+        />
+      ) : null}
       <AvatarMenu
         config={config}
         agents={agents}
@@ -8727,6 +8757,10 @@ export function ProjectView({
           conversationId={activeConversationId}
           headerActions={(
             <>
+              <OpenTerminalButton
+                projectId={project.id}
+                projectDir={projectDetail.resolvedDir}
+              />
               <HandoffButton
                 projectId={project.id}
                 projectName={project.name}

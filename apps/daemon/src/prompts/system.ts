@@ -547,6 +547,10 @@ export interface ComposeInput {
   // Free-form instructions the user set on this specific project.
   // Injected after user-level instructions and before the design system.
   projectInstructions?: string | undefined;
+  // Pre-rendered `<project-backend>` block for a project with a connected
+  // backend (see apps/daemon/src/integrations/supabase.ts). Carries the
+  // backend url + publishable anon key only — never the service-role key.
+  projectBackendBlock?: string | undefined;
   // UI locale selected by the client. User-visible generated form copy
   // must follow this locale even when the user's initial prompt is brief.
   locale?: string | undefined;
@@ -599,6 +603,7 @@ export function composeSystemPrompt({
   sessionMode,
   userInstructions,
   projectInstructions,
+  projectBackendBlock,
   mediaExecution,
   byokMediaDefaults,
   executionProfile,
@@ -760,6 +765,10 @@ export function composeSystemPrompt({
     parts.push(
       `\n\n## Custom instructions (project-level)\n\nThe user has set the following instructions for this specific project. They take precedence over user-level custom instructions whenever both address the same topic (e.g. if user-level says "use spaces" but project-level says "use tabs", use tabs).\n\n${projectInstructions.trim()}`,
     );
+  }
+
+  if (projectBackendBlock && projectBackendBlock.trim().length > 0) {
+    parts.push(`\n\n${projectBackendBlock.trim()}`);
   }
 
   if (activeDesignSystemBody && activeDesignSystemBody.length > 0) {

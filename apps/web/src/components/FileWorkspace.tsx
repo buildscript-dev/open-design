@@ -3668,19 +3668,7 @@ export function FileWorkspace({
           onClose={() => setLauncherOpen(false)}
         />
       ) : null}
-      {browserSnapshotToast ? (
-        <Toast
-          message={browserSnapshotToast.message}
-          details={browserSnapshotToast.details}
-          actionLabel={browserSnapshotToast.actionLabel}
-          className={browserSnapshotToast.className}
-          onAction={browserSnapshotToast.onAction}
-          role={browserSnapshotToast.role}
-          tone={browserSnapshotToast.tone}
-          ttlMs={browserSnapshotToast.ttlMs}
-          onDismiss={() => setBrowserSnapshotToast(null)}
-        />
-      ) : launcherToast ? (
+      {!browserSnapshotToast && launcherToast ? (
         <Toast
           message={launcherToast}
           role="alert"
@@ -3998,6 +3986,25 @@ export function FileWorkspace({
           </div>
         )}
       </div>
+      {/* Page-snapshot toast: anchored to the bottom of the workspace pane
+          (zero-height relative anchor, see .ws-snapshot-toast-anchor) instead
+          of viewport-fixed, so it cannot straddle the chat/workspace split or
+          cover the composer controls (#5414). */}
+      {browserSnapshotToast ? (
+        <div className="ws-snapshot-toast-anchor">
+          <Toast
+            message={browserSnapshotToast.message}
+            details={browserSnapshotToast.details}
+            actionLabel={browserSnapshotToast.actionLabel}
+            className={browserSnapshotToast.className}
+            onAction={browserSnapshotToast.onAction}
+            role={browserSnapshotToast.role}
+            tone={browserSnapshotToast.tone}
+            ttlMs={browserSnapshotToast.ttlMs}
+            onDismiss={() => setBrowserSnapshotToast(null)}
+          />
+        </div>
+      ) : null}
       <PageCreatorDialog
         open={pageCreatorOpen}
         t={t}

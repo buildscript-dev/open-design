@@ -373,6 +373,91 @@ describe('memory routes', () => {
     expect(json.changed).toEqual([]);
   });
 
+  // Regression for #5162: a BYOK chatProvider whose baseUrl points at a
+  // non-stock vendor (MiniMax, OpenRouter, …) must not fall back to the
+  // stock fast-model default (`gpt-4o-mini`), which 400s on those catalogs.
+  // The route forwards `chatModel` and pickProvider follows it there.
+  async function captureLlmExtractCall(body: { userMessage: string } & Record<string, unknown>) {
+    const harnessFetch = globalThis.fetch;
+    const captured: Array<{ url: string; body: { model?: string }; raw: string }> = [];
+    globalThis.fetch = async (
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      const url = typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+      if (url.startsWith(baseUrl)) return harnessFetch(input, init);
+      const raw = init?.body ? String(init.body) : '';
+      captured.push({
+        url,
+        body: raw ? JSON.parse(raw) as { model?: string } : {},
+        raw,
+      });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"entries":[]}' } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+    try {
+      const res = await fetch(`${baseUrl}/api/memory/extract`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+      const json = await res.json() as { attemptedLLM: boolean };
+      expect(json.attemptedLLM).toBe(true);
+      // The LLM pass runs in the background after the response; poll until
+      // THIS test's call lands. A late background pass from a previous test
+      // can arrive in the same window, so match on our unique user message
+      // (it is embedded in the outbound prompt payload) instead of taking
+      // the first captured request.
+      const matchesThisTest = () =>
+        captured.find((c) => c.raw.includes(body.userMessage));
+      for (let i = 0; i < 250 && !matchesThisTest(); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const call = matchesThisTest();
+      if (!call) throw new Error('no outbound LLM call captured for this test turn');
+      return call;
+    } finally {
+      globalThis.fetch = harnessFetch;
+    }
+  }
+
+  it('uses the chat model for memory extraction when the BYOK baseUrl is a non-stock vendor (#5162)', async () => {
+    const call = await captureLlmExtractCall({
+      userMessage: 'I lead design at a cycling shop.',
+      assistantMessage: 'Got it — noted for future designs.',
+      chatModel: 'MiniMax-M3',
+      chatProvider: {
+        provider: 'openai',
+        apiKey: 'sk-test',
+        baseUrl: 'https://api.minimax.io',
+      },
+    });
+    expect(call.url).toContain('api.minimax.io');
+    expect(call.body.model).toBe('MiniMax-M3');
+  });
+
+  it('keeps the cheap fast-model default for memory extraction on the stock OpenAI host', async () => {
+    const call = await captureLlmExtractCall({
+      userMessage: 'I lead design at a cycling shop, remember it.',
+      assistantMessage: 'Got it — noted for future designs.',
+      chatModel: 'gpt-4o',
+      chatProvider: {
+        provider: 'openai',
+        apiKey: 'sk-test',
+        baseUrl: 'https://api.openai.com/v1',
+      },
+    });
+    expect(call.url).toContain('api.openai.com');
+    expect(call.body.model).toBe('gpt-4o-mini');
+  });
+
   it('returns the composed system prompt body from indexed memory entries', async () => {
     await fetch(`${baseUrl}/api/memory`, {
       method: 'POST',

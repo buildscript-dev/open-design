@@ -150,6 +150,8 @@ import { McpClientSection } from './McpClientSection';
 import { DesignSystemsSection } from './DesignSystemsSection';
 import { PrivacySection } from './PrivacySection';
 import { ProjectLocationsSection } from './ProjectLocationsSection';
+import { BackendSection } from './BackendSection';
+import { PublishSection } from './PublishSection';
 import { RoutinesSection } from './RoutinesSection';
 import { ConnectorsBrowser } from './ConnectorsBrowser';
 import { MemoryModelInline } from './MemoryModelInline';
@@ -206,6 +208,8 @@ export type SettingsSection =
   | 'pet'
   | 'designSystems'
   | 'projectLocations'
+  | 'backend'
+  | 'publishing'
   | 'memory'
   | 'privacy'
   // 'library' is consumed by the EntryShell library route — App opens it
@@ -3571,6 +3575,8 @@ export function SettingsDialog({
       title: t('settings.projectLocations'),
       subtitle: t('settings.projectLocationsHint'),
     },
+    backend: { title: t('settings.backend'), subtitle: t('settings.backendNavSub') },
+    publishing: { title: t('settings.publishing'), subtitle: t('settings.publishingNavSub') },
     memory: { title: t('settings.memory'), subtitle: t('settings.memoryHint') },
     // 'library' is opened via EntryShell route — SettingsDialog doesn't
     // render it but SettingsSection must accept the token (see type def).
@@ -4112,6 +4118,28 @@ export function SettingsDialog({
               <span>
                 <strong>{t('settings.projectLocations')}</strong>
                 <small>{t('settings.projectLocationsHint')}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`settings-nav-item${activeSection === 'backend' ? ' active' : ''}`}
+              onClick={() => setActiveSection('backend')}
+            >
+              <Icon name="globe" size={18} />
+              <span>
+                <strong>{t('settings.backend')}</strong>
+                <small>{t('settings.backendNavSub')}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`settings-nav-item${activeSection === 'publishing' ? ' active' : ''}`}
+              onClick={() => setActiveSection('publishing')}
+            >
+              <Icon name="smartphone" size={18} />
+              <span>
+                <strong>{t('settings.publishing')}</strong>
+                <small>{t('settings.publishingNavSub')}</small>
               </span>
             </button>
             <button
@@ -5526,6 +5554,10 @@ export function SettingsDialog({
           {activeSection === 'projectLocations' ? (
             <ProjectLocationsSection cfg={cfg} setCfg={setCfg} onProjectsRefresh={onProjectsRefresh} />
           ) : null}
+
+          {activeSection === 'backend' ? <BackendSection /> : null}
+
+          {activeSection === 'publishing' ? <PublishSection /> : null}
 
           {activeSection === 'instructions' ? (
             <section className="settings-section settings-section-card instructions-rules-section">

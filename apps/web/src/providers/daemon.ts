@@ -12,6 +12,9 @@
 import type { AgentEvent, ChatCommentAttachment, ChatMessage } from '../types';
 import type { AmrEntryAttribution } from '../analytics/amr-attribution';
 import type {
+  BackendConnectionInput,
+  BackendConnectionResponse,
+  BackendTestResponse,
   ChatAnalyticsHints,
   ChatRunCreateResponse,
   ChatRunListResponse,
@@ -21,13 +24,17 @@ import type {
   ChatSessionMode,
   ChatSseEvent,
   ChatSseStartPayload,
+  CreateRunGroupRequest,
   DaemonAgentPayload,
   AmrModelsResponse,
   AmrWalletSnapshot,
   ByokChatProviderConfig,
   MediaExecutionPolicy,
+  PlayPublishConfigInput,
+  PlayPublishConfigResponse,
   ResearchOptions,
   RunContextSelection,
+  RunGroupResponse,
   SseErrorPayload,
 } from '@open-design/contracts';
 import type { StreamHandlers } from './anthropic';
@@ -731,6 +738,51 @@ export async function fetchChatRunStatus(runId: string): Promise<ChatRunStatusRe
   }
 }
 
+/** Explicit user cancellation of a single run (fire-and-forget). */
+export function cancelChatRun(runId: string): void {
+  void fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }).catch(() => {});
+}
+
+// Parallel run groups — one prompt fanned out to 2–4 agent/model variants
+// (`POST /api/run-groups`). Each variant streams through the EXISTING
+// per-run surfaces (`/api/runs/:id/*`); the group endpoints only aggregate
+// per-variant statuses for the compare UI.
+
+export async function createRunGroup(
+  request: CreateRunGroupRequest,
+): Promise<RunGroupResponse> {
+  const resp = await fetch('/api/run-groups', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(
+      body?.error ?? `daemon returned ${resp.status} ${resp.statusText}`,
+    );
+  }
+  return (await resp.json()) as RunGroupResponse;
+}
+
+/**
+ * Poll a run group. Groups live in daemon memory only and do not survive a
+ * daemon restart, so a 404 is a real signal ('expired'), while transient
+ * network/server failures return `null` so callers can keep polling.
+ */
+export async function fetchRunGroup(
+  id: string,
+): Promise<RunGroupResponse | 'expired' | null> {
+  try {
+    const resp = await fetch(`/api/run-groups/${encodeURIComponent(id)}`);
+    if (resp.status === 404) return 'expired';
+    if (!resp.ok) return null;
+    return (await resp.json()) as RunGroupResponse;
+  } catch {
+    return null;
+  }
+}
+
 // PR #3157: Antigravity's auth banner can offer a one-click "open
 // system terminal with agy" button. The daemon endpoint spawns
 // osascript / x-terminal-emulator / `cmd /c start` for the user; on
@@ -1024,7 +1076,7 @@ async function consumeDaemonRun({
   const cancelRun = () => {
     if (canceled) return;
     canceled = true;
-    void fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }).catch(() => {});
+    cancelChatRun(runId);
   };
 
   cancelSignal?.addEventListener('abort', cancelRun, { once: true });
@@ -1453,4 +1505,252 @@ export async function saveArtifact(
   } catch {
     return null;
   }
+}
+
+// ---- Project backend connection (Supabase) --------------------------------
+// Mirrors /api/projects/:id/backend. Responses are redacted by the daemon
+// (url + boolean key flags only); this client never sees stored keys back.
+
+export async function fetchBackendConnection(
+  projectId: string,
+): Promise<BackendConnectionResponse | null> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend`);
+    if (!resp.ok) return null;
+    return (await resp.json()) as BackendConnectionResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveBackendConnection(
+  projectId: string,
+  input: BackendConnectionInput,
+): Promise<BackendConnectionResponse> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    const message =
+      body && typeof body === 'object' && typeof (body as { error?: { message?: string } }).error?.message === 'string'
+        ? (body as { error: { message: string } }).error.message
+        : `HTTP ${resp.status}`;
+    throw new Error(message);
+  }
+  return body as BackendConnectionResponse;
+}
+
+export async function clearBackendConnection(
+  projectId: string,
+): Promise<BackendConnectionResponse | null> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend`, {
+      method: 'DELETE',
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as BackendConnectionResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function testBackendConnection(
+  projectId: string,
+): Promise<BackendTestResponse> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend/test`, {
+      method: 'POST',
+    });
+    const body = (await resp.json().catch(() => null)) as
+      | BackendTestResponse
+      | { error?: { message?: string } }
+      | null;
+    if (!resp.ok) {
+      return {
+        ok: false,
+        message:
+          body && 'error' in (body as object) && typeof (body as { error?: { message?: string } }).error?.message === 'string'
+            ? (body as { error: { message: string } }).error.message
+            : `HTTP ${resp.status}`,
+      };
+    }
+    return body as BackendTestResponse;
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+// ---- Project backend migrations (Supabase Management API) -----------------
+// Mirrors GET /api/projects/:id/backend/migrations. SQL previews are not
+// secret; the daemon never exposes the access token here.
+
+import type { BackendMigrationRecord } from '@open-design/contracts';
+
+export async function fetchBackendMigrations(
+  projectId: string,
+): Promise<BackendMigrationRecord[]> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend/migrations`);
+    if (!resp.ok) return [];
+    const body = (await resp.json()) as unknown;
+    return Array.isArray(body) ? (body as BackendMigrationRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+// ---- Project backend OAuth connect + provision (Management API) ------------
+// Mirrors /api/projects/:id/backend/oauth/* and /provision. The daemon holds
+// all secrets; this client only ever receives the authorize URL, redacted
+// status, org/project lists, and the redacted connection after provisioning.
+
+import type {
+  BackendOAuthAppInput,
+  BackendOAuthStartResponse,
+  BackendOAuthStatusResponse,
+  BackendOrg,
+  BackendProjectSummary,
+  BackendProvisionInput,
+  BackendProvisionResponse,
+} from '@open-design/contracts';
+
+async function backendJson<T>(resp: Response): Promise<T> {
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
+    throw new Error(text || `HTTP ${resp.status}`);
+  }
+  return (await resp.json()) as T;
+}
+
+/** Register the user's OAuth app and begin an authorize flow. */
+export async function connectBackendOAuth(
+  projectId: string,
+  input: BackendOAuthAppInput,
+): Promise<BackendOAuthStartResponse> {
+  const base = `/api/projects/${encodeURIComponent(projectId)}/backend`;
+  await backendJson<unknown>(
+    await fetch(`${base}/oauth/app`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    }),
+  );
+  return backendJson<BackendOAuthStartResponse>(
+    await fetch(`${base}/oauth/start`, { method: 'POST' }),
+  );
+}
+
+export async function fetchBackendOAuthStatus(
+  projectId: string,
+): Promise<BackendOAuthStatusResponse | null> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend/oauth/status`);
+    if (!resp.ok) return null;
+    return (await resp.json()) as BackendOAuthStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchBackendOrgs(projectId: string): Promise<BackendOrg[]> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend/orgs`);
+  return backendJson<BackendOrg[]>(resp);
+}
+
+export async function fetchBackendProjectList(projectId: string): Promise<BackendProjectSummary[]> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend/projects`);
+  return backendJson<BackendProjectSummary[]>(resp);
+}
+
+export async function provisionBackend(
+  projectId: string,
+  input: BackendProvisionInput,
+): Promise<BackendProvisionResponse> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/backend/provision`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return backendJson<BackendProvisionResponse>(resp);
+}
+
+// ---- Project Play publishing config (Google Play) --------------------------
+// Mirrors /api/projects/:id/publish/android/config. Responses are redacted
+// by the daemon (package name + boolean flag only); this client never sees
+// the stored service-account key back.
+
+export async function fetchPlayPublishConfig(
+  projectId: string,
+): Promise<PlayPublishConfigResponse | null> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/publish/android/config`);
+    if (!resp.ok) return null;
+    return (await resp.json()) as PlayPublishConfigResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePlayPublishConfig(
+  projectId: string,
+  input: PlayPublishConfigInput,
+): Promise<PlayPublishConfigResponse> {
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/publish/android/config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    const message =
+      body && typeof body === 'object' && typeof (body as { error?: { message?: string } }).error?.message === 'string'
+        ? (body as { error: { message: string } }).error.message
+        : `HTTP ${resp.status}`;
+    throw new Error(message);
+  }
+  return body as PlayPublishConfigResponse;
+}
+
+export async function clearPlayPublishConfig(
+  projectId: string,
+): Promise<PlayPublishConfigResponse | null> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/publish/android/config`, {
+      method: 'DELETE',
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as PlayPublishConfigResponse;
+  } catch {
+    return null;
+  }
+}
+
+// Trigger a publish (or validate-only dry run). aabPath is omitted — the daemon
+// resolves the release bundle from the project workspace. Returns the structured
+// step log so the UI can show per-step ok/failed.
+import type { PlayPublishInput, PlayPublishResponse } from '@open-design/contracts';
+
+export async function runPlayPublish(
+  projectId: string,
+  input: PlayPublishInput,
+  validateOnly: boolean,
+): Promise<PlayPublishResponse> {
+  const suffix = validateOnly ? '/publish/android/validate' : '/publish/android';
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}${suffix}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    const message =
+      body && typeof body === 'object' && typeof (body as { error?: { message?: string } }).error?.message === 'string'
+        ? (body as { error: { message: string } }).error.message
+        : `HTTP ${resp.status}`;
+    throw new Error(message);
+  }
+  return body as PlayPublishResponse;
 }

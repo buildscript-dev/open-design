@@ -87,6 +87,14 @@ describe('HomeHero scenario cards', () => {
     expect(ordered[1]?.id).toBe('deck');
   });
 
+  // #5365: the Home hero brand mark must use the current logo asset; the
+  // legacy /app-icon.svg is an older icon style that should not resurface.
+  it('renders the hero brand mark with the current logo asset', () => {
+    renderHero();
+    const mark = document.querySelector('.home-hero__brand-mark img');
+    expect(mark?.getAttribute('src')).toBe('/logo.svg');
+  });
+
   it('adds the finer-grained scenarios as create cards routed to a scenario plugin', () => {
     renderHero();
     for (const id of ['wireframe', 'mobile', 'document']) {

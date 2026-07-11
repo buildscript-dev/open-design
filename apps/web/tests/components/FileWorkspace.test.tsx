@@ -1416,6 +1416,9 @@ describe('FileWorkspace launcher tab creation', () => {
     await screen.findByRole('button', { name: 'View Design Files' });
     const toastAction = document.querySelector<HTMLButtonElement>('.od-toast-action');
     if (!toastAction) throw new Error('Could not find browser snapshot toast action');
+    // #5414: the snapshot toast must render inside the workspace-pane anchor,
+    // not as a viewport-fixed toast straddling the chat/workspace split.
+    expect(toastAction.closest('.ws-snapshot-toast-anchor')).toBeTruthy();
     await act(async () => {
       fireEvent.click(toastAction);
     });

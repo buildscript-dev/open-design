@@ -1294,6 +1294,13 @@
   opacity: 0.85;
   animation: home-hero-carousel-caret 900ms steps(1) infinite;
 }
+/* While the carousel overlay is mounted (empty composer), a focused editor
+   still holds a real collapsed selection at offset 0, so the native caret
+   blinks on top of the carousel's decorative caret. Hide the native one for
+   exactly that window — the carousel unmounts on first input (#5373). */
+.composer-input-wrap:has(.home-hero__carousel) .composer-editable {
+  caret-color: transparent;
+}
 /* Single-paragraph + LineBreakNode model: collapse paragraph margins so a
    serialized "\n" reads as a single visual line break (no \n\n gap). */
 .composer-input-editor p,

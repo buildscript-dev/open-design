@@ -577,6 +577,8 @@ export function registerMemoryRoutes(app: Express, ctx: RegisterMemoryRoutesDeps
           || provider === 'azure'
           || provider === 'google'
           || provider === 'ollama'
+          || provider === 'senseaudio'
+          || provider === 'aihubmix'
         ) {
           chatProvider = {
             provider,
@@ -588,6 +590,13 @@ export function registerMemoryRoutes(app: Express, ctx: RegisterMemoryRoutesDeps
           };
         }
       }
+      // The chat turn's model, mirroring the sibling memory routes above.
+      // pickProvider() needs it to pick a model that actually exists when
+      // `chatProvider.baseUrl` points at a non-stock vendor (#5162).
+      const chatModel =
+        typeof body.chatModel === 'string' && body.chatModel.trim()
+          ? body.chatModel.trim()
+          : null;
       let attemptedLLM = false;
       if (userMessage.trim().length > 0 && hasAssistant) {
         attemptedLLM = true;
@@ -600,6 +609,7 @@ export function registerMemoryRoutes(app: Express, ctx: RegisterMemoryRoutesDeps
                 projectRoot: PROJECT_ROOT,
                 chatAgentId: null,
                 chatProvider,
+                ...(chatModel ? { chatModel } : {}),
               },
             ),
           )

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-nocheck
-import { readFileSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { basename, join as joinPath, resolve as resolvePath } from 'node:path';
 import { runDaemonCliStartup, startDaemonRuntime } from './daemon-startup.js';
 import { runLiveArtifactsMcpServer } from './mcp-live-artifacts-server.js';
 import { runArtifactsCli } from './artifacts-cli.js';
@@ -16,7 +16,12 @@ import { splitResearchSubcommand } from './research/cli-args.js';
 import { resolveDaemonUrl } from './daemon-url.js';
 import { requestJsonIpc } from '@open-design/sidecar';
 import { SIDECAR_ENV, SIDECAR_MESSAGES } from '@open-design/sidecar-proto';
-import { EXPORT_FORMATS, EXPORT_IMAGE_FORMATS } from '@open-design/contracts';
+import {
+  EXPORT_FORMATS,
+  EXPORT_IMAGE_FORMATS,
+  RUN_GROUP_MAX_VARIANTS,
+  RUN_GROUP_MIN_VARIANTS,
+} from '@open-design/contracts';
 import { buildExportCliRequestBody, buildExportCliResultEnvelope, resolveExportCliDeckMode } from './export-cli-request.js';
 import { exportRoutePath } from './export-cli-routing.js';
 import {
@@ -202,7 +207,39 @@ const PROJECT_STRING_FLAGS = new Set([
   'title', 'label', 'against', 'seed-from', 'fork-after', 'mode',
   'source',
 ]);
-const PROJECT_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'follow']);
+const PROJECT_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'follow', 'print-path']);
+// `od run-group …` mirrors POST/GET /api/run-groups (parallel multi-agent
+// fan-out). Hoisted next to the other dispatch-touched flag sets because
+// runRunGroup is reachable through the top-of-file SUBCOMMAND_MAP dispatch,
+// which runs during module evaluation — a const declared further down would
+// still be in TDZ when the handler reads it.
+const RUN_GROUP_STRING_FLAGS = new Set([
+  'daemon-url', 'project', 'agents', 'model', 'message', 'prompt',
+  'prompt-file', 'skill', 'design-system',
+]);
+const RUN_GROUP_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
+// `od backend …` mirrors /api/projects/:id/backend (per-project Supabase
+// connection). Hoisted next to the other dispatch-touched flag sets because
+// runBackend is reachable through the top-of-file SUBCOMMAND_MAP dispatch,
+// which runs during module evaluation — a const declared further down would
+// still be in TDZ when the handler reads it.
+const BACKEND_STRING_FLAGS = new Set([
+  'daemon-url', 'project', 'provider', 'url', 'anon-key', 'service-role-key',
+  'access-token', 'project-ref', 'sql', 'sql-file', 'name',
+  'client-id', 'client-secret', 'org', 'region', 'db-pass', 'plan',
+  'down-sql', 'down-sql-file', 'slug', 'site-url',
+]);
+const BACKEND_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'create', 'link', 'public']);
+// `od publish …` mirrors /api/projects/:id/publish/android (Google Play
+// publishing). Hoisted next to the other dispatch-touched flag sets because
+// runPublish is reachable through the top-of-file SUBCOMMAND_MAP dispatch,
+// which runs during module evaluation — a const declared further down would
+// still be in TDZ when the handler reads it.
+const PUBLISH_STRING_FLAGS = new Set([
+  'daemon-url', 'project', 'track', 'aab', 'listing-dir', 'release-status',
+  'package-name', 'service-account', 'user-fraction', 'release-notes', 'release-notes-file',
+]);
+const PUBLISH_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'validate-only']);
 // `od templates …` mirrors NewProjectPanel / ExamplesTab. Same surface,
 // same /api/templates store. The CLI form is the embeddability contract:
 // external agents (hermes-agent, openclaw, ...) can snapshot, list, or
@@ -322,6 +359,9 @@ const SUBCOMMAND_MAP = {
   automations: runAutomation,
   memory: runMemory,
   run: runRun,
+  'run-group': runRunGroup,
+  backend: runBackend,
+  publish: runPublish,
   files: runFiles,
   templates: runTemplates,
   conversation: runConversation,
@@ -5730,6 +5770,10 @@ async function runProject(args) {
   od project open-in <id> --editor <slug> Open the project's working directory
                                           in the chosen editor (cursor, zed,
                                           vscode, finder, terminal, …).
+  od project open-terminal --project <id> [--print-path] [--json]
+                                          Open the system terminal in the
+                                          project's working directory
+                                          (--print-path only prints the dir).
   od project handoff <id> --conversation <id> --api-key <key> --model <model>
                     [--base-url <url>] [--max-tokens <n>]
                     Synthesize a resume-conversation handoff prompt.
@@ -5971,6 +6015,33 @@ Common options:
       console.log(`[project] opened ${id} in ${editor} (${data.path ?? ''})`);
       return;
     }
+    case 'open-terminal': {
+      // Mirrors POST /api/projects/:id/open-terminal; --print-path reuses the
+      // project-detail resolvedDir instead of spawning anything.
+      const id = flags.project || rest.find((a) => !a.startsWith('-'));
+      if (!id) {
+        console.error('Usage: od project open-terminal --project <id> [--print-path] [--json]');
+        process.exit(2);
+      }
+      if (flags['print-path']) {
+        const resp = await fetch(`${base}/api/projects/${encodeURIComponent(id)}`);
+        if (!resp.ok) return structuredHttpFailure(resp, 'project-not-found');
+        const data = await resp.json();
+        if (flags.json) return process.stdout.write(JSON.stringify({ path: data.resolvedDir ?? null }, null, 2) + '\n');
+        console.log(data.resolvedDir ?? '');
+        return;
+      }
+      const resp = await fetch(`${base}/api/projects/${encodeURIComponent(id)}/open-terminal`, { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (flags.json) process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+        else console.error(`POST /api/projects/${id}/open-terminal failed: ${resp.status} ${JSON.stringify(data)}`);
+        process.exit(1);
+      }
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[project] opened terminal (${data.command ?? '-'}) at ${data.path ?? ''}`);
+      return;
+    }
     default:
       console.error(`unknown subcommand: od project ${sub}`);
       process.exit(2);
@@ -6186,6 +6257,745 @@ Common options:
     }
     default:
       console.error(`unknown subcommand: od run ${sub}`);
+      process.exit(2);
+  }
+}
+
+function printRunGroupHelp() {
+  console.log(`Usage:
+  od run-group start --project <id> --agents <a,b[,c,d]>
+               (--prompt "<text>" | --prompt-file <path|->)
+               [--model <agent>=<model>[,<agent>=<model>...]]
+               [--skill <id>] [--design-system <id>] [--json]
+                                  Fan one prompt out to ${RUN_GROUP_MIN_VARIANTS}-${RUN_GROUP_MAX_VARIANTS} agent variants on
+                                  the same project. Each variant gets its own
+                                  run and fresh conversation; follow a variant
+                                  with \`od run watch <runId>\`.
+  od run-group status <groupId> [--json]
+                                  Aggregated per-variant run statuses.
+
+Common options:
+  --daemon-url <url>   Open Design daemon HTTP base.
+  --json               Emit raw JSON.`);
+}
+
+// "agent=model[,agent=model...]"; a single bare value applies to every agent.
+function parseRunGroupModelFlag(raw, agents) {
+  const models = {};
+  if (typeof raw !== 'string' || raw.length === 0) return models;
+  for (const part of raw.split(',').map((p) => p.trim()).filter(Boolean)) {
+    const eq = part.indexOf('=');
+    if (eq < 0) {
+      for (const agent of agents) models[agent] ??= part;
+      continue;
+    }
+    const agent = part.slice(0, eq).trim();
+    const model = part.slice(eq + 1).trim();
+    if (!agent || !model) {
+      throw new Error(`invalid --model entry: ${part} (expected <agent>=<model>)`);
+    }
+    models[agent] = model;
+  }
+  return models;
+}
+
+async function runRunGroup(args) {
+  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+    printRunGroupHelp();
+    process.exit(args.length === 0 ? 2 : 0);
+  }
+  const sub = args[0];
+  const rest = args.slice(1);
+  let flags;
+  try {
+    flags = parseFlags(rest, { string: RUN_GROUP_STRING_FLAGS, boolean: RUN_GROUP_BOOLEAN_FLAGS });
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
+  const printVariants = (variants) => {
+    for (const v of variants ?? []) {
+      console.log(
+        `${v.agentId}${v.model ? ` (${v.model})` : ''}\trun=${v.runId}\tconversation=${v.conversationId}\t${v.status}`,
+      );
+    }
+  };
+  switch (sub) {
+    case 'start': {
+      if (!flags.project) {
+        console.error('--project <projectId> is required');
+        process.exit(2);
+      }
+      const agents = String(flags.agents ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+      if (agents.length < RUN_GROUP_MIN_VARIANTS || agents.length > RUN_GROUP_MAX_VARIANTS) {
+        console.error(`--agents requires ${RUN_GROUP_MIN_VARIANTS}-${RUN_GROUP_MAX_VARIANTS} comma-separated agent ids`);
+        process.exit(2);
+      }
+      const prompt = await readRunMessageFromFlags(flags);
+      if (!prompt) {
+        console.error('--prompt "<text>" or --prompt-file <path|-> is required');
+        process.exit(2);
+      }
+      let models;
+      try {
+        models = parseRunGroupModelFlag(flags.model, agents);
+      } catch (err) {
+        console.error(err.message);
+        process.exit(2);
+      }
+      const body = {
+        projectId: flags.project,
+        prompt,
+        variants: agents.map((agentId) => ({
+          agentId,
+          ...(models[agentId] ? { model: models[agentId] } : {}),
+        })),
+      };
+      if (flags.skill) body.skillId = flags.skill;
+      if (flags['design-system']) body.designSystemId = flags['design-system'];
+      const data = await postJsonToDaemon(base, '/api/run-groups', body);
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[run-group] started ${data.id} (${(data.variants ?? []).length} variants)`);
+      printVariants(data.variants);
+      return;
+    }
+    case 'status': {
+      const id = rest.find((a) => !a.startsWith('-'));
+      if (!id) {
+        console.error('Usage: od run-group status <groupId> [--json]');
+        process.exit(2);
+      }
+      const resp = await fetch(`${base}/api/run-groups/${encodeURIComponent(id)}`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[run-group] ${data.id}\tproject=${data.projectId}`);
+      printVariants(data.variants);
+      return;
+    }
+    default:
+      console.error(`unknown subcommand: od run-group ${sub}`);
+      process.exit(2);
+  }
+}
+
+function printBackendHelp() {
+  console.log(`Usage:
+  od backend set --project <id> --provider supabase --url <url> --anon-key <key>
+                 [--service-role-key <key>] [--access-token <token>] [--project-ref <ref>]
+                                  Connect a Supabase project. The anon key is
+                                  injected into generated prototypes; the
+                                  service-role key and personal access token
+                                  are stored at rest only and never reach
+                                  artifacts or prompts. Access token + project
+                                  ref enable Management-API migrations.
+  od backend status --project <id> [--json]
+                                  Redacted connection state (url + key flags).
+  od backend test --project <id> [--json]
+                                  Server-side connectivity check against
+                                  <url>/rest/v1/.
+  od backend migrate --project <id> (--sql "<text>" | --sql-file <path|->)
+                     [--name <n>] [--json]
+                                  Run a SQL migration through the Supabase
+                                  Management API and record it in the
+                                  per-project migration history.
+  od backend migrations --project <id> [--json]
+                                  List the recorded raw-SQL migration attempts.
+  od backend migrate-new --project <id> --name <n>
+                        (--sql "<text>" | --sql-file <path|->)
+                        [--down-sql "<text>" | --down-sql-file <path>] [--json]
+                                  Add a versioned migration to the managed
+                                  ledger (with optional down SQL for rollback).
+  od backend migrate-apply --project <id> [--json]
+                                  Apply all pending managed migrations in order.
+  od backend migrate-rollback --project <id> [--json]
+                                  Roll back the last applied managed migration
+                                  (needs its down SQL).
+  od backend migrations-managed --project <id> [--json]
+                                  List the managed migration ledger.
+  od backend schema --project <id> [--json]
+                                  Inspect public-schema tables/columns.
+  od backend clear --project <id>
+                                  Remove the stored connection.
+  od backend connect --project <id> --client-id <id> --client-secret <secret>
+                                  Register your Supabase OAuth app and begin an
+                                  authorize flow; prints the redirect URI to
+                                  register plus the URL to open in a browser.
+                                  (OD is local + open-source, so you bring your
+                                  own OAuth app credentials.)
+  od backend orgs --project <id> [--json]
+                                  List your Supabase organizations (needs an
+                                  OAuth session).
+  od backend projects --project <id> [--json]
+                                  List your Supabase projects.
+  od backend provision --project <id> --create --org <id> --name <name>
+                       [--region <r>] --db-pass <pass> [--plan <plan>] [--json]
+  od backend provision --project <id> --link --project-ref <ref> [--json]
+                                  Create a new Supabase project (and wait for it
+                                  to be healthy) or link an existing one, then
+                                  write its url + keys into the connection.
+  od backend auth-config --project <id>
+  od backend auth-set --project <id> --site-url <url>
+                                  Read / update the project's Supabase Auth
+                                  configuration.
+  od backend functions --project <id> [--json]
+  od backend function-deploy --project <id> --slug <name>
+                        (--sql "<code>" | --sql-file <path|->) [--name <n>]
+  od backend function-delete --project <id> --slug <name>
+                                  List / deploy / delete edge functions.
+  od backend buckets --project <id> [--json]
+  od backend bucket-create --project <id> --name <bucket> [--public]
+  od backend bucket-delete --project <id> --name <bucket>
+                                  List / create / delete storage buckets.
+
+Common options:
+  --daemon-url <url>   Open Design daemon HTTP base.
+  --json               Emit raw JSON.`);
+}
+
+async function runBackend(args) {
+  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+    printBackendHelp();
+    process.exit(args.length === 0 ? 2 : 0);
+  }
+  const sub = args[0];
+  const rest = args.slice(1);
+  let flags;
+  try {
+    flags = parseFlags(rest, { string: BACKEND_STRING_FLAGS, boolean: BACKEND_BOOLEAN_FLAGS });
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  if (!flags.project) {
+    console.error('--project <projectId> is required');
+    process.exit(2);
+  }
+  const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
+  const route = `${base}/api/projects/${encodeURIComponent(flags.project)}/backend`;
+  const printStatus = (data) => {
+    if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+    console.log(`[backend] ${data.connected ? 'connected' : 'not connected'} (${data.provider})`);
+    if (data.url) console.log(`url\t${data.url}`);
+    console.log(`anon key\t${data.hasAnonKey ? 'saved' : 'missing'}`);
+    console.log(`service role key\t${data.hasServiceRoleKey ? 'saved' : 'not saved'}`);
+    console.log(`access token\t${data.hasAccessToken ? 'saved' : 'not saved'}`);
+    console.log(`oauth app\t${data.hasOAuthApp ? 'registered' : 'not registered'}`);
+    console.log(`oauth session\t${data.hasRefreshToken ? 'connected' : 'not connected'}`);
+    if (data.projectRef) console.log(`project ref\t${data.projectRef}`);
+  };
+  switch (sub) {
+    case 'set': {
+      if (flags.provider && flags.provider !== 'supabase') {
+        console.error(`unsupported backend provider: ${flags.provider} (only "supabase" is supported)`);
+        process.exit(2);
+      }
+      if (!flags.url) {
+        console.error('--url <supabase project url> is required');
+        process.exit(2);
+      }
+      const body = {
+        provider: 'supabase',
+        url: flags.url,
+        ...(flags['anon-key'] ? { anonKey: flags['anon-key'] } : {}),
+        ...(flags['service-role-key'] ? { serviceRoleKey: flags['service-role-key'] } : {}),
+        ...(flags['access-token'] ? { accessToken: flags['access-token'] } : {}),
+        ...(flags['project-ref'] ? { projectRef: flags['project-ref'] } : {}),
+      };
+      const resp = await fetch(route, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      return printStatus(await resp.json());
+    }
+    case 'status': {
+      const resp = await fetch(route);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      return printStatus(await resp.json());
+    }
+    case 'test': {
+      const resp = await fetch(`${route}/test`, { method: 'POST' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (data.ok) {
+        console.log(`[backend] ok${data.status ? ` (HTTP ${data.status})` : ''}`);
+      } else {
+        console.error(`[backend] failed${data.status ? ` (HTTP ${data.status})` : ''}${data.message ? `: ${data.message}` : ''}`);
+        process.exit(1);
+      }
+      return;
+    }
+    case 'migrate': {
+      let sql = flags.sql || '';
+      if (!sql && flags['sql-file']) {
+        sql = flags['sql-file'] === '-'
+          ? readFileSync(0, 'utf8')
+          : readFileSync(flags['sql-file'], 'utf8');
+      }
+      if (!sql.trim()) {
+        console.error('provide the migration SQL via --sql "<text>" or --sql-file <path|->');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/migrate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sql, ...(flags.name ? { name: flags.name } : {}) }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (data.ok) {
+        console.log(`[backend] migration ok${flags.name ? ` (${flags.name})` : ''}`);
+        if (data.result !== undefined) console.log(JSON.stringify(data.result, null, 2));
+      } else {
+        console.error(`[backend] migration failed${data.error ? `: ${data.error}` : ''}`);
+        process.exit(1);
+      }
+      return;
+    }
+    case 'migrations': {
+      const resp = await fetch(`${route}/migrations`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.length) return console.log('[backend] no migrations recorded');
+      for (const entry of data) {
+        console.log(`${entry.timestamp}\t${entry.ok ? 'ok' : 'FAILED'}\t${entry.name || entry.sqlHash.slice(0, 12)}${entry.error ? `\t${entry.error}` : ''}`);
+      }
+      return;
+    }
+    case 'schema': {
+      const resp = await fetch(`${route}/schema`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.ok) {
+        console.error(`[backend] schema inspection failed${data.error ? `: ${data.error}` : ''}`);
+        process.exit(1);
+      }
+      if (!data.tables?.length) return console.log('[backend] no tables in the public schema');
+      for (const table of data.tables) {
+        console.log(table.name);
+        for (const column of table.columns) {
+          console.log(`  ${column.name}\t${column.type}${column.nullable ? '' : '\tnot null'}`);
+        }
+      }
+      return;
+    }
+    case 'clear': {
+      const resp = await fetch(route, { method: 'DELETE' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      if (flags.json) return process.stdout.write(JSON.stringify(await resp.json(), null, 2) + '\n');
+      console.log('[backend] connection cleared');
+      return;
+    }
+    // Register the user's Supabase OAuth app and begin an authorize flow. OD is
+    // local + open-source, so the user brings their own OAuth app credentials.
+    case 'connect': {
+      if (!flags['client-id']) {
+        console.error('--client-id <id> is required (register a Supabase OAuth app first)');
+        process.exit(2);
+      }
+      const appResp = await fetch(`${route}/oauth/app`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          clientId: flags['client-id'],
+          ...(flags['client-secret'] ? { clientSecret: flags['client-secret'] } : {}),
+        }),
+      });
+      if (!appResp.ok) return structuredHttpFailure(appResp);
+      const startResp = await fetch(`${route}/oauth/start`, { method: 'POST' });
+      if (!startResp.ok) return structuredHttpFailure(startResp);
+      const data = await startResp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log('[backend] register this redirect URI in your Supabase OAuth app:');
+      console.log(`  ${data.redirectUri}`);
+      console.log('[backend] then open this URL in a browser to authorize:');
+      console.log(`  ${data.authorizeUrl}`);
+      return;
+    }
+    // Managed (versioned) migrations: add / apply-pending / rollback-last / list.
+    case 'migrate-new': {
+      let upSql = flags.sql || '';
+      if (!upSql && flags['sql-file']) {
+        upSql = flags['sql-file'] === '-' ? readFileSync(0, 'utf8') : readFileSync(flags['sql-file'], 'utf8');
+      }
+      let downSql = flags['down-sql'] || '';
+      if (!downSql && flags['down-sql-file']) {
+        downSql = readFileSync(flags['down-sql-file'], 'utf8');
+      }
+      if (!flags.name || !upSql.trim()) {
+        console.error('provide --name and the up SQL via --sql "<text>" or --sql-file <path|->');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/managed-migrations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: flags.name, upSql, ...(downSql.trim() ? { downSql } : {}) }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[backend] migration #${data.id} added (${data.name})${data.downSql ? '' : ' — no down SQL'}`);
+      return;
+    }
+    case 'migrate-apply': {
+      const resp = await fetch(`${route}/managed-migrations/apply`, { method: 'POST' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[backend] applied ${data.applied.length} migration(s): ${data.applied.join(', ') || '(none pending)'}`);
+      if (data.failedAt) {
+        console.error(`[backend] stopped at #${data.failedAt}${data.error ? `: ${data.error}` : ''}`);
+        process.exit(1);
+      }
+      return;
+    }
+    case 'migrate-rollback': {
+      const resp = await fetch(`${route}/managed-migrations/rollback`, { method: 'POST' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[backend] rolled back #${data.id} (${data.name})`);
+      return;
+    }
+    case 'migrations-managed': {
+      const resp = await fetch(`${route}/managed-migrations`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.length) return console.log('[backend] no managed migrations');
+      for (const m of data) {
+        console.log(`#${m.id}\t${m.appliedAt ? 'applied' : 'pending'}\t${m.name}${m.downSql ? '' : '\t(no down)'}`);
+      }
+      return;
+    }
+    case 'orgs': {
+      const resp = await fetch(`${route}/orgs`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.length) return console.log('[backend] no organizations');
+      for (const org of data) console.log(`${org.id}\t${org.name}`);
+      return;
+    }
+    // Auth config
+    case 'auth-config': {
+      const resp = await fetch(`${route}/auth-config`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      return process.stdout.write(JSON.stringify(await resp.json(), null, 2) + '\n');
+    }
+    case 'auth-set': {
+      if (!flags['site-url']) {
+        console.error('provide --site-url <url> (the field to update)');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/auth-config`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ site_url: flags['site-url'] }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      console.log('[backend] auth config updated');
+      return;
+    }
+    // Edge functions
+    case 'functions': {
+      const resp = await fetch(`${route}/functions`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.length) return console.log('[backend] no edge functions');
+      for (const fn of data) console.log(`${fn.slug}\t${fn.status}\t${fn.name}`);
+      return;
+    }
+    case 'function-deploy': {
+      let source = flags.sql || '';
+      if (!source && flags['sql-file']) {
+        source = flags['sql-file'] === '-' ? readFileSync(0, 'utf8') : readFileSync(flags['sql-file'], 'utf8');
+      }
+      if (!flags.slug || !source.trim()) {
+        console.error('provide --slug <name> and the source via --sql "<text>" or --sql-file <path|->');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/functions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ slug: flags.slug, source, ...(flags.name ? { name: flags.name } : {}) }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      console.log(`[backend] deployed function ${data.slug}`);
+      return;
+    }
+    case 'function-delete': {
+      if (!flags.slug) {
+        console.error('provide --slug <name>');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/functions/${encodeURIComponent(flags.slug)}`, { method: 'DELETE' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      console.log(`[backend] deleted function ${flags.slug}`);
+      return;
+    }
+    // Storage buckets
+    case 'buckets': {
+      const resp = await fetch(`${route}/buckets`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.length) return console.log('[backend] no storage buckets');
+      for (const b of data) console.log(`${b.name}\t${b.public ? 'public' : 'private'}`);
+      return;
+    }
+    case 'bucket-create': {
+      if (!flags.name) {
+        console.error('provide --name <bucket>');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/buckets`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: flags.name, public: Boolean(flags.public) }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      console.log(`[backend] created bucket ${flags.name}`);
+      return;
+    }
+    case 'bucket-delete': {
+      if (!flags.name) {
+        console.error('provide --name <bucket>');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/buckets/${encodeURIComponent(flags.name)}`, { method: 'DELETE' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      console.log(`[backend] deleted bucket ${flags.name}`);
+      return;
+    }
+    case 'projects': {
+      const resp = await fetch(`${route}/projects`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (!data.length) return console.log('[backend] no projects');
+      for (const p of data) console.log(`${p.ref}\t${p.status}\t${p.name}`);
+      return;
+    }
+    case 'provision': {
+      const mode = flags.link ? 'link' : flags.create ? 'create' : '';
+      if (!mode) {
+        console.error('pass --create (--org --name [--region] --db-pass) or --link --project-ref <ref>');
+        process.exit(2);
+      }
+      const body = mode === 'link'
+        ? { mode, projectRef: flags['project-ref'] }
+        : {
+            mode,
+            organizationId: flags.org,
+            name: flags.name,
+            ...(flags.region ? { region: flags.region } : {}),
+            dbPass: flags['db-pass'],
+            ...(flags.plan ? { plan: flags.plan } : {}),
+          };
+      const resp = await fetch(`${route}/provision`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      if (data.ok) {
+        console.log(`[backend] provisioned ${data.projectRef} (${data.status})`);
+        if (data.connection?.url) console.log(`url\t${data.connection.url}`);
+      } else {
+        console.error(`[backend] provision incomplete${data.error ? `: ${data.error}` : ''}${data.projectRef ? ` (ref ${data.projectRef})` : ''}`);
+        process.exit(1);
+      }
+      return;
+    }
+    default:
+      console.error(`unknown subcommand: od backend ${sub}`);
+      process.exit(2);
+  }
+}
+
+function printPublishHelp() {
+  console.log(`Usage:
+  od publish android --project <id> [--track internal|alpha|beta|production]
+                     [--aab <path>] [--listing-dir <path>]
+                     [--release-status draft|completed|inProgress|halted]
+                     [--user-fraction 0.1] [--release-notes "..." | --release-notes-file <path>]
+                     [--validate-only] [--json]
+                                  Upload a release .aab to Google Play via the
+                                  androidpublisher edits flow. --aab defaults
+                                  to app/build/release/*.aab under the cwd.
+                                  --listing-dir points at a folder of
+                                  <locale>/listing.json (+ icon.png,
+                                  featureGraphic.png, phoneScreenshots/).
+                                  --validate-only runs Google's edit
+                                  validation without committing anything.
+                                  Track defaults to internal; production is
+                                  never the default on purpose.
+  od publish config set --project <id> --package-name <com.example.app>
+                        [--service-account <key.json|->]
+                                  Save the Play publishing config. The
+                                  service-account key JSON is stored at rest
+                                  only (0600) and never echoed back.
+  od publish config status --project <id> [--json]
+                                  Redacted config state (package name +
+                                  hasServiceAccount flag).
+  od publish config clear --project <id>
+                                  Remove the stored config.
+
+Common options:
+  --daemon-url <url>   Open Design daemon HTTP base.
+  --json               Emit raw JSON.
+
+One-time manual Play Console steps (cannot be automated): create the app
+entry, content rating questionnaire, data safety form, privacy policy URL,
+and linking the service account under Users and permissions.`);
+}
+
+// `od publish …` mirrors /api/projects/:id/publish/android (Google Play
+// publishing). Same three-step closure as `od backend`: daemon routes are
+// the single source of truth, the CLI and Settings → Publishing both call
+// them. The service-account key never round-trips through this process
+// except as the request body of `config set`.
+async function runPublish(args) {
+  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+    printPublishHelp();
+    process.exit(args.length === 0 ? 2 : 0);
+  }
+  const sub = args[0];
+  const rest = args.slice(1);
+  let flags;
+  try {
+    flags = parseFlags(rest, { string: PUBLISH_STRING_FLAGS, boolean: PUBLISH_BOOLEAN_FLAGS });
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  if (!flags.project) {
+    console.error('--project <projectId> is required');
+    process.exit(2);
+  }
+  const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
+  const route = `${base}/api/projects/${encodeURIComponent(flags.project)}/publish/android`;
+  const printConfig = (data) => {
+    if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+    console.log(`[publish] ${data.connected ? 'configured' : 'not configured'} (${data.provider})`);
+    if (data.packageName) console.log(`package name\t${data.packageName}`);
+    console.log(`service account\t${data.hasServiceAccount ? 'saved' : 'missing'}`);
+  };
+  switch (sub) {
+    case 'android': {
+      let aab = flags.aab || '';
+      if (!aab) {
+        // Convention from the play-publish skill: the release bundle is
+        // staged at app/build/release/*.aab inside the project.
+        const releaseDir = joinPath(process.cwd(), 'app', 'build', 'release');
+        let candidates = [];
+        try {
+          candidates = readdirSync(releaseDir).filter((name) => name.endsWith('.aab'));
+        } catch {
+          // fall through to the error below
+        }
+        if (candidates.length !== 1) {
+          console.error(candidates.length === 0
+            ? `no .aab found under ${releaseDir}; pass --aab <path>`
+            : `multiple .aab files under ${releaseDir}; pass --aab <path>`);
+          process.exit(2);
+        }
+        aab = joinPath(releaseDir, candidates[0]);
+      }
+      let releaseNotes = flags['release-notes'] || '';
+      if (!releaseNotes && flags['release-notes-file']) {
+        releaseNotes = readFileSync(flags['release-notes-file'], 'utf8');
+      }
+      const body = {
+        aabPath: resolvePath(aab),
+        ...(flags.track ? { track: flags.track } : {}),
+        ...(flags['listing-dir'] ? { listingDir: resolvePath(flags['listing-dir']) } : {}),
+        ...(flags['release-status'] ? { releaseStatus: flags['release-status'] } : {}),
+        ...(flags['user-fraction'] ? { userFraction: Number(flags['user-fraction']) } : {}),
+        ...(releaseNotes.trim() ? { releaseNotes } : {}),
+      };
+      const resp = await fetch(flags['validate-only'] ? `${route}/validate` : route, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) {
+        process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+        if (!data.ok) process.exit(1);
+        return;
+      }
+      for (const step of data.steps || []) {
+        console.log(`${step.ok ? 'ok' : 'FAILED'}\t${step.step}${step.detail ? `\t${step.detail}` : ''}`);
+      }
+      if (data.ok) {
+        console.log(`[publish] ${data.validateOnly ? 'validated (not committed)' : 'published'}${data.track ? ` track=${data.track}` : ''}${data.versionCode ? ` versionCode=${data.versionCode}` : ''}`);
+      } else {
+        console.error(`[publish] failed${data.errorCode ? ` (${data.errorCode})` : ''}${data.error ? `: ${data.error}` : ''}`);
+        process.exit(1);
+      }
+      return;
+    }
+    case 'config': {
+      // parseFlags skips positionals; the action is the first bare token.
+      const action = rest[0] && !rest[0].startsWith('--') ? rest[0] : '';
+      switch (action) {
+        case 'set': {
+          if (!flags['package-name']) {
+            console.error('--package-name <com.example.app> is required');
+            process.exit(2);
+          }
+          let serviceAccountJson = '';
+          if (flags['service-account']) {
+            serviceAccountJson = flags['service-account'] === '-'
+              ? readFileSync(0, 'utf8')
+              : readFileSync(flags['service-account'], 'utf8');
+          }
+          const resp = await fetch(`${route}/config`, {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              packageName: flags['package-name'],
+              ...(serviceAccountJson ? { serviceAccountJson } : {}),
+            }),
+          });
+          if (!resp.ok) return structuredHttpFailure(resp);
+          return printConfig(await resp.json());
+        }
+        case 'status': {
+          const resp = await fetch(`${route}/config`);
+          if (!resp.ok) return structuredHttpFailure(resp);
+          return printConfig(await resp.json());
+        }
+        case 'clear': {
+          const resp = await fetch(`${route}/config`, { method: 'DELETE' });
+          if (!resp.ok) return structuredHttpFailure(resp);
+          if (flags.json) return process.stdout.write(JSON.stringify(await resp.json(), null, 2) + '\n');
+          console.log('[publish] config cleared');
+          return;
+        }
+        default:
+          console.error(`unknown subcommand: od publish config ${action || ''}`);
+          process.exit(2);
+      }
+      return;
+    }
+    default:
+      console.error(`unknown subcommand: od publish ${sub}`);
       process.exit(2);
   }
 }

@@ -1368,6 +1368,16 @@
   flex: 1;
   overflow: hidden;
 }
+/* Zero-height anchor at the bottom of the .workspace column for the
+   page-snapshot toast (#5414). The toast positions absolutely against it
+   (see .od-toast.od-toast-browser-snapshot in styles/viewer/routines.css),
+   so the confirmation stays centered inside the workspace pane instead of
+   floating over the whole viewport across the split boundary. */
+.ws-snapshot-toast-anchor {
+  position: relative;
+  height: 0;
+  z-index: 60;
+}
 .ws-tabs-shell {
   display: flex;
   align-items: center;

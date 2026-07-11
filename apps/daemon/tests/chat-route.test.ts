@@ -537,8 +537,10 @@ process.stdin.on('end', () => {
           }>;
         };
         const provider = parsed.provider?.['open-design-byok'];
+        // Non-api.openai.com openai-protocol hosts (vLLM etc.) route through
+        // @ai-sdk/openai-compatible (#5344) — they only serve /chat/completions.
         expect(provider).toMatchObject({
-          npm: '@ai-sdk/openai',
+          npm: '@ai-sdk/openai-compatible',
           options: {
             baseURL: 'http://127.0.0.1:8000/v1',
           },

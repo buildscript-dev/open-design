@@ -568,6 +568,68 @@ describe('chat run service stream replay', () => {
       run.events.filter((e: { id: number }) => e.id > cursor).map((e: { id: number }) => e.id),
     );
   });
+
+  // Regression for #5411: a reattach cursor older than the in-memory ring
+  // buffer must not silently skip the evicted prefix — stream() backfills it
+  // from the persisted events.jsonl before replaying the in-memory tail.
+  it('backfills ring-buffer-evicted events from events.jsonl on reattach with a stale cursor', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'od-runs-backfill-test-'));
+    try {
+      const sendCalls: Array<{ event: string; data: unknown; id: number }> = [];
+      const runs = createChatRunService({
+        createSseResponse: () => ({
+          send: vi.fn((event: string, data: unknown, id: number) => {
+            sendCalls.push({ event, data, id });
+            return true;
+          }),
+          end: vi.fn(),
+          cleanup: vi.fn(),
+        }),
+        createSseErrorPayload: (code: string, message: string) => ({ error: { code, message } }),
+        shutdownGraceMs: 10,
+        ttlMs: 60_000,
+        maxEvents: 10,
+        runsLogDir: tmpDir as unknown as null,
+      });
+
+      const run = runs.create({ projectId: 'p', conversationId: 'c' }) as any;
+      const total = 30;
+      for (let i = 0; i < total; i++) {
+        runs.emit(run, 'agent', { type: 'text_delta', delta: `chunk-${i + 1}` });
+      }
+      // The ring buffer only retains the last 10 records.
+      expect(run.events.length).toBe(10);
+      expect(run.events[0].id).toBe(total - 10 + 1);
+
+      // Wait for the write stream to flush every evicted line to disk.
+      const logPath = path.join(tmpDir, run.id, 'events.jsonl');
+      for (let i = 0; i < 50; i++) {
+        if (fs.existsSync(logPath)) {
+          const text = fs.readFileSync(logPath, 'utf8');
+          if (text.split('\n').filter(Boolean).length >= total) break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      // Reattach mid-run with a cursor far behind the buffer head.
+      const cursor = 5;
+      runs.stream(
+        run,
+        { get: () => null, query: { after: String(cursor) } } as never,
+        { on: () => {} } as never,
+      );
+
+      const ids = sendCalls.map((c) => c.id);
+      const expected = Array.from({ length: total - cursor }, (_, i) => cursor + 1 + i);
+      // Gapless, ordered replay resuming at cursor + 1 — events 6..30.
+      expect(ids).toEqual(expected);
+      expect(sendCalls[0]?.data).toEqual({ type: 'text_delta', delta: 'chunk-6' });
+
+      runs.finish(run, 'succeeded', 0, null);
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    }
+  });
 });
 
 function createRuns() {

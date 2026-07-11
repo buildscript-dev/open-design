@@ -1466,6 +1466,15 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       ...(chatProject?.metadata ? { projectMetadata: chatProject.metadata } : {}),
     };
     const run = design.runs.create(meta);
+    // Pin the assistant message row now (mirrors POST /api/runs above) so a
+    // failure BEFORE the chat runner spawns — unknown agent, bad request —
+    // still reconciles the message to a terminal run_status instead of
+    // leaving it queued forever.
+    try {
+      pinAssistantMessageOnRunCreate(db, run);
+    } catch (err) {
+      console.warn('[runs] message create pin failed', err);
+    }
     design.runs.stream(run, req, res);
     reconcileAssistantMessageOnRunEnd(db, design.runs, run);
     design.runs.start(run, () => startChatRun(meta, run));

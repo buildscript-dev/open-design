@@ -2319,6 +2319,22 @@ export async function openProjectInEditor(
   return (await resp.json()) as import('@open-design/contracts').OpenProjectInEditorResponse;
 }
 
+// Open the OS terminal cd'd into the project's working directory. The daemon
+// picks the platform terminal itself, so the request carries no body.
+export async function openProjectTerminal(
+  projectId: string,
+): Promise<import('@open-design/contracts').OpenTerminalResponse> {
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/open-terminal`,
+    { method: 'POST' },
+  );
+  if (!resp.ok) {
+    const body = await readApiErrorBody(resp);
+    throw new Error(body.message);
+  }
+  return (await resp.json()) as import('@open-design/contracts').OpenTerminalResponse;
+}
+
 export async function fetchDesignSystemPreview(id: string): Promise<string | null> {
   try {
     const resp = await fetch(`/api/design-systems/${encodeURIComponent(id)}/preview`);

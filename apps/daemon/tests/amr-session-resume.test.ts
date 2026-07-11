@@ -472,6 +472,8 @@ function snapshotEnv(): Record<string, string | undefined> {
     OPEN_DESIGN_TELEMETRY_RELAY_URL: process.env.OPEN_DESIGN_TELEMETRY_RELAY_URL,
     POSTHOG_KEY: process.env.POSTHOG_KEY,
     POSTHOG_HOST: process.env.POSTHOG_HOST,
+    VELA_RUNTIME_KEY: process.env.VELA_RUNTIME_KEY,
+    VELA_LINK_URL: process.env.VELA_LINK_URL,
   };
 }
 
@@ -489,6 +491,13 @@ function clearTelemetryEnv(): void {
   delete process.env.LANGFUSE_SECRET_KEY;
   delete process.env.LANGFUSE_BASE_URL;
   delete process.env.OPEN_DESIGN_TELEMETRY_RELAY_URL;
+  // The full-server run path gates AMR spawns on a signed-in vela account
+  // (server.ts `readVelaLoginStatus`): env VELA_RUNTIME_KEY + VELA_LINK_URL or
+  // a runtime key in ~/.amr/config.json. Simulate the env-configured login (the
+  // same pattern chat-route.test.ts uses) so the suite is hermetic instead of
+  // depending on the developer machine's real AMR sign-in state.
+  process.env.VELA_RUNTIME_KEY = 'rk-amr-resume-test';
+  process.env.VELA_LINK_URL = 'https://amr-link.open-design.test/v1';
 }
 
 async function putConfig(url: string, patch: Record<string, unknown>): Promise<void> {

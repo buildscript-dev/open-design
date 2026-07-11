@@ -268,12 +268,58 @@ export function createChatRunService({
     return run;
   };
 
+  // Read the persisted per-run event log so stream() can backfill records the
+  // in-memory ring buffer already evicted (#5411). Synchronous on purpose:
+  // stream() itself runs synchronously on the event loop, so the read is
+  // atomic with respect to concurrent emit() calls. Unparseable lines (a
+  // trailing write the stream hasn't fully flushed) are skipped.
+  const readPersistedEvents = (run) => {
+    if (!run.eventsLogPath) return [];
+    let raw;
+    try {
+      raw = fs.readFileSync(run.eventsLogPath, 'utf8');
+    } catch {
+      return [];
+    }
+    const records = [];
+    for (const line of raw.split('\n')) {
+      if (!line) continue;
+      try {
+        const record = JSON.parse(line);
+        if (record && typeof record.id === 'number') records.push(record);
+      } catch {
+        // Partial trailing line — not yet flushed. Skip.
+      }
+    }
+    return records;
+  };
+
   const stream = (run, req, res) => {
     const sse = createSseResponse(res);
     const lastEventId = Number(req.get('Last-Event-ID') || req.query.after || 0);
+    // A missing/garbled cursor means "replay everything", same as cursor 0.
+    const cursor = Number.isFinite(lastEventId) ? lastEventId : 0;
     let sent = 0;
+    // The in-memory buffer only retains the last `maxEvents` records. A client
+    // reattaching with a cursor older than the retained window must still get
+    // a gapless replay (#5411): backfill the evicted prefix from the persisted
+    // events.jsonl before replaying the in-memory tail. When persistence is
+    // disabled (eventsLogPath = null) this is a no-op and legacy lossy replay
+    // applies.
+    // ponytail: reads via fs.readFileSync; a prefix emitted in the same tick
+    // may not be flushed yet — switch to tracking a flushed-id watermark if
+    // that ever bites in practice.
+    const firstBufferedId = run.events.length > 0 ? run.events[0].id : run.nextEventId;
+    if (cursor + 1 < firstBufferedId) {
+      for (const record of readPersistedEvents(run)) {
+        if (record.id > cursor && record.id < firstBufferedId) {
+          sse.send(record.event, record.data, record.id);
+          sent++;
+        }
+      }
+    }
     for (const record of run.events) {
-      if (!Number.isFinite(lastEventId) || record.id > lastEventId) {
+      if (record.id > cursor) {
         sse.send(record.event, record.data, record.id);
         sent++;
       }

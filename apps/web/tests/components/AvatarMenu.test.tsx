@@ -523,4 +523,22 @@ describe('AvatarMenu', () => {
     expect(within(dialog).queryByText('Plus')).toBeNull();
     expect(dialog.textContent).not.toContain('$247.51');
   });
+
+  // #5366: agentId survives a switch to BYOK, so the trigger icon must key
+  // off the active mode, not the last-selected CLI agent.
+  it('shows the link glyph, not the stale CLI icon, after switching to API mode', () => {
+    renderMenu({ config: { ...baseConfig, mode: 'api' } });
+
+    const trigger = screen.getByRole('button', { name: 'avatar.title' });
+    expect(trigger.querySelector('img[src="/agent-icons/codex.svg"]')).toBeNull();
+    expect(trigger.querySelector('i.ri-link')).toBeTruthy();
+  });
+
+  it('shows the selected CLI agent icon in daemon mode', () => {
+    renderMenu();
+
+    const trigger = screen.getByRole('button', { name: 'avatar.title' });
+    expect(trigger.querySelector('img[src="/agent-icons/codex.svg"]')).toBeTruthy();
+    expect(trigger.querySelector('i.ri-link')).toBeNull();
+  });
 });

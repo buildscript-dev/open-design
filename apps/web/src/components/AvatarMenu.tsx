@@ -333,7 +333,10 @@ export function AvatarMenu({
         title={t('avatar.title')}
         aria-label={t('avatar.title')}
       >
-        {currentAgent ? (
+        {/* The agent glyph only reflects reality in daemon mode; `agentId`
+            survives a switch to BYOK, so gate on mode to avoid showing a
+            stale CLI icon while API mode is active (#5366). */}
+        {config.mode === 'daemon' && currentAgent ? (
           <AgentIcon id={currentAgent.id} size={20} />
         ) : (
           <RemixIcon name="link" size={20} />

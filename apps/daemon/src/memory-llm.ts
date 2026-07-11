@@ -236,6 +236,21 @@ function envKeyFor(provider) {
   return '';
 }
 
+// True when a chatProvider baseUrl points at the protocol's stock vendor
+// host (api.openai.com, api.anthropic.com, …) rather than a compatible
+// third-party endpoint. Hostname comparison, so `https://api.openai.com/v1`
+// still counts as stock. An empty/unparseable baseUrl is treated as
+// non-stock (azure is always per-resource; garbage shouldn't inherit the
+// stock default model either).
+function isStockProviderHost(baseUrl, defaultBaseUrl) {
+  if (!baseUrl || !defaultBaseUrl) return false;
+  try {
+    return new URL(baseUrl).hostname === new URL(defaultBaseUrl).hostname;
+  } catch {
+    return false;
+  }
+}
+
 // Map a chat agent id to the API protocol family it speaks under the
 // hood. This is the bridge that makes "follow chat" actually mean
 // something for memory extraction in CLI mode: when the user is on
@@ -508,10 +523,22 @@ async function pickProvider(projectRoot, dataDir, chatAgentId, chatProvider, cha
           typeof chatProvider.model === 'string' && chatProvider.model.trim()
             ? chatProvider.model.trim()
             : '';
+        // The per-protocol fast-model default only exists in the stock
+        // vendor's catalog. A baseUrl pointing at any other host means an
+        // OpenAI/Anthropic-compatible third party (MiniMax, OpenRouter,
+        // Together, a local proxy…) where e.g. `gpt-4o-mini` 400s on every
+        // memory pass (#5162) — there, follow the chat turn's model instead.
+        const chatTurnModel =
+          typeof chatModel === 'string' && chatModel.trim() ? chatModel.trim() : '';
+        const stockHost = isStockProviderHost(baseUrl, defaults.baseUrl);
         return {
           kind: chatProvider.provider,
           apiKey,
-          model: envOverrideModel || explicitModel || defaults.model,
+          model:
+            envOverrideModel
+            || explicitModel
+            || (stockHost ? '' : chatTurnModel)
+            || defaults.model,
           baseUrl,
           apiVersion:
             chatProvider.provider === 'azure'
@@ -1224,7 +1251,13 @@ async function collectProposedEntries(dataDir, input, options) {
     // err.message is already pre-formatted by describeFetchError() when
     // the call layer caught a network error. For HTTP-level failures
     // (`anthropic 401: …`) the message is already user-facing too.
-    console.warn(`[memory-llm] ${provider.kind} call failed`, err?.message ?? err);
+    // console.error, not warn: every one of these means the memory
+    // subsystem silently degraded for the turn (#5162) — markFailed()
+    // below additionally surfaces it in the extraction history UI.
+    console.error(
+      `[memory-llm] ${provider.kind} call failed (model=${provider.model}, memory extraction degraded for this turn)`,
+      err?.message ?? err,
+    );
     markFailed(attemptId, err);
     return { status: 'failed', attemptId, proposed: [], existingEntries };
   }

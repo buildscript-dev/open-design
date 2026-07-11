@@ -14,6 +14,7 @@
 // access to spawn + $PATH probing.
 
 import { spawn } from 'node:child_process';
+import type { SpawnOptions } from 'node:child_process';
 import { access, constants as fsConstants } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express } from 'express';
@@ -22,6 +23,7 @@ import type {
   HostEditorId,
   HostEditorsResponse,
   OpenProjectInEditorResponse,
+  OpenTerminalResponse,
 } from '@open-design/contracts';
 import type { RouteDeps } from '../server-context.js';
 
@@ -230,6 +232,7 @@ export async function resolveHostToolLaunchPlan(
 export function launchHostTool(
   command: string,
   args: string[],
+  spawnOverrides: SpawnOptions = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return new Promise((resolve) => {
     // Detached so the daemon doesn't keep the child alive; same shape paseo
@@ -238,6 +241,7 @@ export function launchHostTool(
       detached: true,
       stdio: 'ignore',
       shell: process.platform === 'win32',
+      ...spawnOverrides,
     });
     let settled = false;
     child.once('spawn', () => {
@@ -252,6 +256,109 @@ export function launchHostTool(
       resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
     });
   });
+}
+
+// "Open terminal" (POST /api/projects/:id/open-terminal): the ordered Linux
+// emulator preference list. `xdg-terminal-exec` / `x-terminal-emulator` are
+// the desktop-default indirections, then the common emulators by popularity.
+// Each emulator's ordered preference plus how it takes a start directory.
+// D-Bus / single-instance emulators (ptyxis, konsole, gnome-terminal) IGNORE
+// the inherited process cwd — a plain spawn just focuses the running window or
+// opens at $HOME — so they need an explicit working-directory flag. The rest
+// honor the spawn cwd, but we still pass their flag when they have one so the
+// dir is unambiguous. `dir` is always a plain argv element (never shell-joined;
+// linux spawns run shell:false).
+export interface LinuxTerminalCommand {
+  readonly name: string;
+  /** Build argv (excluding the command itself) to open a new terminal at `dir`. */
+  readonly args: (dir: string) => string[];
+}
+
+export const LINUX_TERMINAL_COMMANDS: readonly LinuxTerminalCommand[] = [
+  // xdg-terminal-exec opens in the inherited cwd by contract.
+  { name: 'xdg-terminal-exec', args: () => [] },
+  // Debian alternative — underlying emulator unknown; rely on inherited cwd.
+  { name: 'x-terminal-emulator', args: () => [] },
+  // Single-instance: -d needs an action verb (--new-window) to take effect.
+  { name: 'ptyxis', args: (dir) => ['--new-window', '-d', dir] },
+  { name: 'konsole', args: (dir) => ['--workdir', dir] },
+  { name: 'gnome-terminal', args: (dir) => [`--working-directory=${dir}`] },
+  { name: 'kitty', args: (dir) => ['--directory', dir] },
+  { name: 'alacritty', args: (dir) => ['--working-directory', dir] },
+  // xterm has no start-dir flag; it uses the inherited cwd.
+  { name: 'xterm', args: () => [] },
+];
+
+export interface OpenTerminalPlan {
+  /** Launcher name reported back to clients (e.g. `konsole`, `Terminal`, `wt`, `cmd`). */
+  commandName: string;
+  command: string;
+  args: string[];
+  /** Spawn overrides merged over launchHostTool's detached defaults. */
+  options: SpawnOptions;
+}
+
+/**
+ * Resolve how to open the OS terminal at `resolvedDir`. Pure planning — no
+ * spawn. Security invariant: only argv arrays built from this module's own
+ * constants; the project path is passed as a plain argv element (darwin/wt)
+ * or as the spawn `cwd` (linux/cmd), never interpolated into a shell string.
+ */
+export async function resolveOpenTerminalPlan(
+  resolvedDir: string,
+  deps: {
+    platform?: Platform;
+    probe?: (command: string) => Promise<string | null>;
+    env?: NodeJS.ProcessEnv;
+  } = {},
+): Promise<OpenTerminalPlan | null> {
+  const platform = deps.platform ?? currentPlatform();
+  const probe = deps.probe ?? probeCommandOnPath;
+  const env = deps.env ?? process.env;
+  if (platform === 'darwin') {
+    return {
+      commandName: 'Terminal',
+      command: await resolveMacOpenCommand(),
+      args: ['-a', 'Terminal', resolvedDir],
+      options: {},
+    };
+  }
+  if (platform === 'win32') {
+    const wt = await probe('wt');
+    if (wt) {
+      // Windows Terminal takes the start dir as an argv element; shell:false
+      // overrides launchHostTool's win32 default so args are never joined.
+      return { commandName: 'wt', command: wt, args: ['-d', resolvedDir], options: { shell: false } };
+    }
+    // `start` is a cmd.exe builtin (same verbatim-args shape as
+    // browser-open.ts); the quoted empty title keeps `start` from treating
+    // `cmd` as the window title. The project path is NOT on this command
+    // line — it travels as the spawn cwd, which the new console inherits —
+    // so nothing user-controlled ever reaches cmd.exe parsing.
+    const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
+    return {
+      commandName: 'cmd',
+      command: comspec,
+      args: ['/d', '/s', '/c', '"start "" cmd"'],
+      options: { cwd: resolvedDir, shell: false, windowsHide: true, windowsVerbatimArguments: true },
+    };
+  }
+  if (platform === 'linux') {
+    for (const candidate of LINUX_TERMINAL_COMMANDS) {
+      const resolved = await probe(candidate.name);
+      if (!resolved) continue;
+      // Explicit working-directory flag where the emulator needs one (D-Bus
+      // single-instance apps ignore inherited cwd); cwd stays set as the
+      // fallback for the flagless emulators.
+      return {
+        commandName: candidate.name,
+        command: resolved,
+        args: candidate.args(resolvedDir),
+        options: { cwd: resolvedDir, shell: false },
+      };
+    }
+  }
+  return null;
 }
 
 export function applicableForPlatform(entry: CatalogueEntry, platform: Platform): boolean {
@@ -359,6 +466,49 @@ export function registerHostToolsRoutes(app: Express, ctx: RegisterHostToolsRout
       const body: OpenProjectInEditorResponse = {
         ok: true,
         editorId,
+        path: resolvedDir,
+      };
+      res.json(body);
+    } catch (err) {
+      sendApiError(res, 500, 'INTERNAL_ERROR', String(err));
+    }
+  });
+
+  // "Open terminal": spawn the platform terminal detached with the project
+  // directory as cwd. No request body — the daemon picks the emulator itself
+  // (see resolveOpenTerminalPlan), so no user-supplied command ever runs.
+  app.post('/api/projects/:id/open-terminal', async (req, res) => {
+    try {
+      const project = getProject(db, req.params.id);
+      if (!project) {
+        return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      }
+      const resolvedDir = projectHostOpenDir(PROJECTS_DIR, project, resolveProjectDir);
+      const plan = await resolveOpenTerminalPlan(resolvedDir);
+      if (!plan) {
+        // Carry the directory in details so clients can still show/copy the
+        // path when no terminal emulator is installed.
+        return sendApiError(
+          res,
+          500,
+          'TERMINAL_NOT_AVAILABLE',
+          `No terminal emulator found on PATH. Open one manually at: ${resolvedDir}`,
+          { details: { path: resolvedDir } },
+        );
+      }
+      const launch = await launchHostTool(plan.command, plan.args, plan.options);
+      if (!launch.ok) {
+        return sendApiError(
+          res,
+          500,
+          'TERMINAL_LAUNCH_FAILED',
+          `Failed to launch ${plan.commandName}: ${launch.error}`,
+          { details: { path: resolvedDir } },
+        );
+      }
+      const body: OpenTerminalResponse = {
+        ok: true,
+        command: plan.commandName,
         path: resolvedDir,
       };
       res.json(body);

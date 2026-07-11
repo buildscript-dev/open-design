@@ -748,6 +748,26 @@ function AssistantMessageImpl({
             : !!onToolboxAction ||
               !!onNextStepCreateDesignSystem ||
               (!!nextStepArtifactName && (!!onArtifactShare || !!onArtifactDownload));
+  // A turn that ended on a clarifying question is not "done": while this
+  // message still carries a <question-form> the user has neither submitted
+  // nor skipped (both land a "[form answers …]" reply as the next user
+  // message), surfacing follow-up actions would pull the user out of the
+  // question stage (#5364). Suppressed direction forms render as a static
+  // pill, so they never block.
+  const hasUnansweredQuestionForm = useMemo(() => {
+    const forms: QuestionForm[] = [];
+    for (const b of blocks) {
+      if (b.kind !== "text") continue;
+      for (const seg of splitOnQuestionForms(b.text)) {
+        if (seg.kind !== "form") continue;
+        if (suppressDirectionForms && isDirectionForm(seg.form)) continue;
+        forms.push(seg.form);
+      }
+    }
+    if (forms.length === 0) return false;
+    if (!nextUserContent) return true;
+    return forms.some((form) => parseSubmittedAnswers(form, nextUserContent) == null);
+  }, [blocks, nextUserContent, suppressDirectionForms]);
   // Terminal turns should leave the user with an actionable path, including
   // canceled/failed/no-artifact turns. Artifact-backed cards still wire Share
   // and Download to the chosen file; incomplete cards fall back to composer
@@ -755,6 +775,7 @@ function AssistantMessageImpl({
   const showNextStepActions =
     !streaming &&
     runTerminal &&
+    !hasUnansweredQuestionForm &&
     ((!!isLast && hasNextStepPrimary) || showOpenDesignSubmission);
   // Pre-output vs working: before any real content (text / thinking / tools /
   // files) the footer shimmers "Preparing…"; the moment content lands it

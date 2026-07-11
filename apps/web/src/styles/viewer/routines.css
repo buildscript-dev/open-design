@@ -118,9 +118,14 @@
   pointer-events: auto;
 }
 .od-toast.od-toast-browser-snapshot {
+  /* Anchored inside the workspace pane via .ws-snapshot-toast-anchor
+     (styles/workspace/drawer.css) rather than viewport-fixed, so the
+     confirmation cannot straddle the chat/workspace split or cover the
+     composer (#5414). Percentages resolve against the pane width. */
+  position: absolute;
   bottom: 34px;
-  width: min(460px, calc(100vw - 48px));
-  max-width: calc(100vw - 48px);
+  width: min(460px, calc(100% - 48px));
+  max-width: calc(100% - 48px);
   padding: 14px 52px 14px 18px;
   border-radius: 8px;
   font-size: 13px;

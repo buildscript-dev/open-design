@@ -662,6 +662,13 @@
   border-radius: 1px;
   animation: home-hero-caret-blink 1.05s steps(1, end) infinite;
 }
+/* While the carousel overlay is mounted (empty composer), a focused editor
+   still holds a real collapsed selection at offset 0, so the native caret
+   blinks on top of the carousel's decorative caret. Hide the native one for
+   exactly that window — the carousel unmounts on first input (#5373). */
+.home-hero__lexical:has(.home-hero__carousel) .composer-editable {
+  caret-color: transparent;
+}
 @keyframes home-hero-caret-blink {
   0%,
   50% {

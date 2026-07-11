@@ -100,6 +100,57 @@ describe('AssistantMessage next-step affordance', () => {
     expect(screen.queryByTestId('next-step-actions')).toBeNull();
   });
 
+  // #5364: a terminal turn that ended on a clarifying question keeps the
+  // user in the question stage — Next Step stays hidden until the form is
+  // submitted or skipped (both post a "[form answers …]" user reply).
+  const QUESTION_FORM_TEXT = [
+    'Before I start:',
+    '<question-form id="discovery" title="Quick brief">',
+    JSON.stringify({
+      questions: [{ id: 'audience', label: 'Who is this for?', type: 'text' }],
+    }),
+    '</question-form>',
+  ].join('\n');
+
+  it('stays hidden while the turn carries an unanswered question form', () => {
+    render(
+      <AssistantMessage
+        message={baseMessage({
+          content: QUESTION_FORM_TEXT,
+          events: [
+            { kind: 'text', text: QUESTION_FORM_TEXT } as NonNullable<ChatMessage['events']>[number],
+          ],
+          producedFiles: [producedFile('landing.html')],
+        })}
+        streaming={false}
+        projectId="proj-1"
+        isLast
+        {...handlers()}
+      />,
+    );
+    expect(screen.queryByTestId('next-step-actions')).toBeNull();
+  });
+
+  it('appears once the question form has been answered or skipped', () => {
+    render(
+      <AssistantMessage
+        message={baseMessage({
+          content: QUESTION_FORM_TEXT,
+          events: [
+            { kind: 'text', text: QUESTION_FORM_TEXT } as NonNullable<ChatMessage['events']>[number],
+          ],
+          producedFiles: [producedFile('landing.html')],
+        })}
+        streaming={false}
+        projectId="proj-1"
+        isLast
+        nextUserContent={'[form answers — discovery]\n- Who is this for?: (skipped)'}
+        {...handlers()}
+      />,
+    );
+    expect(screen.getByTestId('next-step-actions')).toBeTruthy();
+  });
+
   it('reaches Contribute (share to Open Design) through the More → Share cascade', () => {
     const onShareToOpenDesign = vi.fn();
     render(
