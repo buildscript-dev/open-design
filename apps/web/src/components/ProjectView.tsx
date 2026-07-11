@@ -8672,10 +8672,10 @@ export function ProjectView({
           )
         ) : null}
         {currentProject.metadata?.kind === 'flutter' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', minHeight: 220, flex: '0 0 auto', maxHeight: '55%' }}>
+          <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
             <FlutterPreviewPanel projectId={project.id} />
           </div>
-        ) : null}
+        ) : (
         <FileWorkspace
           projectId={project.id}
           projectKind={projectKindFromMetadataToTracking(currentProject.metadata) ?? 'prototype'}
@@ -8814,6 +8814,7 @@ export function ProjectView({
             });
           }}
         />
+        )}
       </div>
       {contextPluginDetails ? (
         <PluginDetailsModal
