@@ -242,8 +242,6 @@ const PUBLISH_STRING_FLAGS = new Set([
 const PUBLISH_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'validate-only']);
 const FLUTTER_STRING_FLAGS = new Set(['daemon-url', 'project', 'host', 'code', 'device']);
 const FLUTTER_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
-const REMOTE_STRING_FLAGS = new Set(['daemon-url', 'label']);
-const REMOTE_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
 // `od templates …` mirrors NewProjectPanel / ExamplesTab. Same surface,
 // same /api/templates store. The CLI form is the embeddability contract:
 // external agents (hermes-agent, openclaw, ...) can snapshot, list, or
@@ -367,7 +365,6 @@ const SUBCOMMAND_MAP = {
   backend: runBackend,
   publish: runPublish,
   flutter: runFlutter,
-  remote: runRemote,
   files: runFiles,
   templates: runTemplates,
   conversation: runConversation,
@@ -6828,70 +6825,6 @@ async function runBackend(args) {
     }
     default:
       console.error(`unknown subcommand: od backend ${sub}`);
-      process.exit(2);
-  }
-}
-
-async function runRemote(args) {
-  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
-    console.log(`Usage:
-  od remote status [--json]        Show remote-access state (never the token).
-  od remote enable [--label <n>] [--json]
-                                  Enable remote access + mint a paired token
-                                  (shown ONCE). Point OD Remote at the LAN URL
-                                  with this token. Rotates any existing token.
-  od remote disable               Disable remote access + forget the token.
-
-Remote access is OFF by default; localhost is always allowed. A non-localhost
-caller must present the token. Enable/disable are localhost-only.
-
-Common options:
-  --daemon-url <url>   Open Design daemon HTTP base.
-  --json               Emit raw JSON.`);
-    process.exit(args.length === 0 ? 2 : 0);
-  }
-  const sub = args[0];
-  let flags;
-  try {
-    flags = parseFlags(args.slice(1), { string: REMOTE_STRING_FLAGS, boolean: REMOTE_BOOLEAN_FLAGS });
-  } catch (err) {
-    console.error(err.message);
-    process.exit(2);
-  }
-  const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
-  const emit = (d) => process.stdout.write(JSON.stringify(d, null, 2) + '\n');
-  switch (sub) {
-    case 'status': {
-      const resp = await fetch(`${base}/api/remote/status`);
-      if (!resp.ok) return structuredHttpFailure(resp);
-      const d = await resp.json();
-      if (flags.json) return emit(d);
-      console.log(`[remote] ${d.enabled ? 'enabled' : 'disabled'}${d.lanUrl ? ` — ${d.lanUrl}` : ''}`);
-      return;
-    }
-    case 'enable': {
-      const resp = await fetch(`${base}/api/remote/enable`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(flags.label ? { label: flags.label } : {}),
-      });
-      if (!resp.ok) return structuredHttpFailure(resp);
-      const d = await resp.json();
-      if (flags.json) return emit(d);
-      console.log('[remote] enabled. Point OD Remote at:');
-      if (d.lanUrl) console.log(`  URL:   ${d.lanUrl}`);
-      console.log(`  Token: ${d.token}`);
-      console.log('(shown once — store it in the app now)');
-      return;
-    }
-    case 'disable': {
-      const resp = await fetch(`${base}/api/remote/disable`, { method: 'DELETE' });
-      if (!resp.ok) return structuredHttpFailure(resp);
-      console.log('[remote] disabled');
-      return;
-    }
-    default:
-      console.error(`unknown subcommand: od remote ${sub}`);
       process.exit(2);
   }
 }
