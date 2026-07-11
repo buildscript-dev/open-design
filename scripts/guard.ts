@@ -53,6 +53,7 @@ const residualSkippedDirectories = new Set([
   ".opencode",
   ".task",
   ".tmp",
+  ".vercel",
   ".vite",
   "dist",
   "node_modules",
