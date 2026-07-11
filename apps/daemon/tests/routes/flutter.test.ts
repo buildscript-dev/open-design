@@ -56,6 +56,31 @@ describe('flutter preview routes', () => {
     expect(await resp.json()).toMatchObject({ ok: false, status: 'none' });
   });
 
+  describe('device routes (guards, no binary spawn)', () => {
+    it('pair 400s without host + code', async () => {
+      const resp = await fetch(`${baseUrl}/api/projects/p/flutter/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(resp.status).toBe(400);
+    });
+
+    it('connect 400s without a host', async () => {
+      const resp = await fetch(`${baseUrl}/api/projects/p/flutter/connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(resp.status).toBe(400);
+    });
+
+    it('apk download 404s when no APK has been built', async () => {
+      const resp = await fetch(`${baseUrl}/api/projects/flutter-no-apk/flutter/apk`);
+      expect(resp.status).toBe(404);
+    });
+  });
+
   describe('preview proxy (COOP/COEP)', () => {
     const pid = 'flutter-proxy-project';
     let upstream: http.Server;

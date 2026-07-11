@@ -240,6 +240,8 @@ const PUBLISH_STRING_FLAGS = new Set([
   'package-name', 'service-account', 'user-fraction', 'release-notes', 'release-notes-file',
 ]);
 const PUBLISH_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'validate-only']);
+const FLUTTER_STRING_FLAGS = new Set(['daemon-url', 'project', 'host', 'code', 'device']);
+const FLUTTER_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
 // `od templates …` mirrors NewProjectPanel / ExamplesTab. Same surface,
 // same /api/templates store. The CLI form is the embeddability contract:
 // external agents (hermes-agent, openclaw, ...) can snapshot, list, or
@@ -362,6 +364,7 @@ const SUBCOMMAND_MAP = {
   'run-group': runRunGroup,
   backend: runBackend,
   publish: runPublish,
+  flutter: runFlutter,
   files: runFiles,
   templates: runTemplates,
   conversation: runConversation,
@@ -6822,6 +6825,143 @@ async function runBackend(args) {
     }
     default:
       console.error(`unknown subcommand: od backend ${sub}`);
+      process.exit(2);
+  }
+}
+
+function printFlutterHelp() {
+  console.log(`Usage:
+  od flutter preview --project <id> [--json]
+                                  Start the live Flutter preview (managed
+                                  flutter run web-server, device-framed).
+  od flutter preview-status --project <id> [--json]
+  od flutter preview-stop --project <id>
+                                  Inspect / stop the live preview.
+  od flutter devices --project <id> [--json]
+                                  List connected devices (USB + wireless;
+                                  physical phones flagged).
+  od flutter pair --project <id> --host <ip:port> --code <6-digit>
+                                  Pair a wireless-debugging phone (adb pair).
+  od flutter connect --project <id> --host <ip:port>
+                                  Connect to a paired wireless phone.
+  od flutter install --project <id> [--json]
+                                  Build a release APK and print a LAN URL to
+                                  open on your phone (same wifi) to install it.
+
+Common options:
+  --daemon-url <url>   Open Design daemon HTTP base.
+  --json               Emit raw JSON.
+
+Physical-device run + wireless debugging need the Flutter SDK, adb, and a
+phone with USB debugging (or wireless pairing) enabled.`);
+}
+
+async function runFlutter(args) {
+  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+    printFlutterHelp();
+    process.exit(args.length === 0 ? 2 : 0);
+  }
+  const sub = args[0];
+  const rest = args.slice(1);
+  let flags;
+  try {
+    flags = parseFlags(rest, { string: FLUTTER_STRING_FLAGS, boolean: FLUTTER_BOOLEAN_FLAGS });
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  if (!flags.project) {
+    console.error('--project <projectId> is required');
+    process.exit(2);
+  }
+  const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
+  const route = `${base}/api/projects/${encodeURIComponent(flags.project)}/flutter`;
+  const emit = (data) => process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+  switch (sub) {
+    case 'preview': {
+      const resp = await fetch(`${route}/preview`, { method: 'POST' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      console.log(`[flutter] preview ${data.status}${data.url ? ` — ${data.url}` : ''}`);
+      return;
+    }
+    case 'preview-status': {
+      const resp = await fetch(`${route}/preview`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      console.log(`[flutter] preview ${data.status}`);
+      return;
+    }
+    case 'preview-stop': {
+      const resp = await fetch(`${route}/preview`, { method: 'DELETE' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      console.log('[flutter] preview stopped');
+      return;
+    }
+    case 'devices': {
+      const resp = await fetch(`${route}/devices`);
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      if (!data.length) return console.log('[flutter] no devices');
+      for (const d of data) {
+        const tags = [d.physical ? 'physical' : d.platform, d.wireless ? 'wireless' : ''].filter(Boolean).join(', ');
+        console.log(`${d.id}\t${d.name}\t${tags}`);
+      }
+      return;
+    }
+    case 'pair': {
+      if (!flags.host || !flags.code) {
+        console.error('provide --host <ip:port> and --code <6-digit>');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/pair`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ host: flags.host, code: flags.code }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      console.log(`[flutter] ${data.ok ? 'paired' : 'pairing failed'}: ${data.message}`);
+      if (!data.ok) process.exit(1);
+      return;
+    }
+    case 'connect': {
+      if (!flags.host) {
+        console.error('provide --host <ip:port>');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/connect`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ host: flags.host }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      console.log(`[flutter] ${data.ok ? 'connected' : 'connect failed'}: ${data.message}`);
+      if (!data.ok) process.exit(1);
+      return;
+    }
+    case 'install': {
+      const resp = await fetch(`${route}/install`, { method: 'POST' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      if (data.ok) {
+        console.log(`[flutter] APK ready — open on your phone (same wifi) to install:`);
+        console.log(`  ${data.apkUrl}`);
+      } else {
+        console.error(`[flutter] install build failed${data.error ? `: ${data.error}` : ''}`);
+        process.exit(1);
+      }
+      return;
+    }
+    default:
+      console.error(`unknown subcommand: od flutter ${sub}`);
       process.exit(2);
   }
 }

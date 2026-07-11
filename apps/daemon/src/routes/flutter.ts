@@ -17,6 +17,20 @@ import {
   stopPreview,
   type FlutterPreview,
 } from '../integrations/flutter-preview.js';
+import os from 'node:os';
+import {
+  connectWireless,
+  listDevices,
+  pairWireless,
+  FlutterDeviceError,
+} from '../integrations/flutter-device.js';
+import {
+  apkUrl,
+  buildApk,
+  lanAddress,
+  RELEASE_APK_REL,
+  FlutterInstallError,
+} from '../integrations/flutter-install.js';
 
 export interface RegisterFlutterRoutesDeps {
   http: {
@@ -162,4 +176,79 @@ export function registerFlutterRoutes(app: Express, ctx: RegisterFlutterRoutesDe
   };
   app.all('/api/projects/:id/flutter/preview/app', proxy);
   app.all('/api/projects/:id/flutter/preview/app/*rest', proxy);
+
+  // ---- Physical devices (USB + wireless) ----------------------------------
+
+  const deviceError = (res: Response, err: unknown) => {
+    if (err instanceof FlutterDeviceError) return sendApiError(res, err.status, 'BAD_REQUEST', err.message);
+    sendApiError(res, 500, 'INTERNAL_ERROR', String((err as Error)?.message || err));
+  };
+
+  app.get('/api/projects/:id/flutter/devices', async (_req, res) => {
+    try {
+      /** @type {import('@open-design/contracts').FlutterDevice[]} */
+      const body = await listDevices();
+      res.json(body);
+    } catch (err) {
+      deviceError(res, err);
+    }
+  });
+
+  app.post('/api/projects/:id/flutter/pair', async (req, res) => {
+    try {
+      const host = typeof req.body?.host === 'string' ? req.body.host : '';
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const result = await pairWireless({ host, code });
+      res.json(result);
+    } catch (err) {
+      deviceError(res, err);
+    }
+  });
+
+  app.post('/api/projects/:id/flutter/connect', async (req, res) => {
+    try {
+      const host = typeof req.body?.host === 'string' ? req.body.host : '';
+      const result = await connectWireless(host);
+      res.json(result);
+    } catch (err) {
+      deviceError(res, err);
+    }
+  });
+
+  // ---- Scan-to-install: build APK + expose it on the LAN ------------------
+
+  app.post('/api/projects/:id/flutter/install', async (req, res) => {
+    try {
+      const appDir = appDirOf(req.params.id);
+      if (!fs.existsSync(appDir)) {
+        return sendApiError(res, 404, 'NOT_FOUND', 'No Flutter app/ directory yet — scaffold the app first.');
+      }
+      const build = await buildApk(appDir);
+      if (!build.ok) {
+        return res.json({ ok: false, error: build.error });
+      }
+      const lanIp = lanAddress(os.networkInterfaces());
+      if (!lanIp) {
+        return res.json({ ok: false, error: 'No LAN address found — the phone must be on the same network to download the APK.' });
+      }
+      const port = req.socket.localPort ?? 0;
+      /** @type {import('@open-design/contracts').FlutterInstallResponse} */
+      const body = { ok: true, apkUrl: apkUrl(lanIp, port, req.params.id) };
+      res.json(body);
+    } catch (err) {
+      if (err instanceof FlutterInstallError) return sendApiError(res, err.status, 'BAD_REQUEST', err.message);
+      sendApiError(res, 500, 'INTERNAL_ERROR', String((err as Error)?.message || err));
+    }
+  });
+
+  // The phone downloads the built APK from here (opened via the scan QR / URL).
+  app.get('/api/projects/:id/flutter/apk', (req, res) => {
+    const apkPath = path.join(appDirOf(req.params.id), RELEASE_APK_REL);
+    if (!fs.existsSync(apkPath)) {
+      return sendApiError(res, 404, 'NOT_FOUND', 'No built APK — run install first.');
+    }
+    res.setHeader('content-type', 'application/vnd.android.package-archive');
+    res.setHeader('content-disposition', 'attachment; filename="app-release.apk"');
+    fs.createReadStream(apkPath).pipe(res);
+  });
 }
