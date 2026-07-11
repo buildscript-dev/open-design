@@ -31,6 +31,7 @@ import {
   RELEASE_APK_REL,
   FlutterInstallError,
 } from '../integrations/flutter-install.js';
+import { getDeviceRun, startDeviceRun, stopDeviceRun } from '../integrations/flutter-run.js';
 
 export interface RegisterFlutterRoutesDeps {
   http: {
@@ -239,6 +240,31 @@ export function registerFlutterRoutes(app: Express, ctx: RegisterFlutterRoutesDe
       if (err instanceof FlutterInstallError) return sendApiError(res, err.status, 'BAD_REQUEST', err.message);
       sendApiError(res, 500, 'INTERNAL_ERROR', String((err as Error)?.message || err));
     }
+  });
+
+  // ---- Run on a connected device (USB/wireless) ---------------------------
+
+  app.post('/api/projects/:id/flutter/run', (req, res) => {
+    try {
+      const appDir = appDirOf(req.params.id);
+      if (!fs.existsSync(appDir)) {
+        return sendApiError(res, 404, 'NOT_FOUND', 'No Flutter app/ directory yet — scaffold the app first.');
+      }
+      const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
+      if (!deviceId) return sendApiError(res, 400, 'BAD_REQUEST', 'deviceId is required.');
+      const run = startDeviceRun({ projectId: req.params.id, deviceId, appDir });
+      res.json(run);
+    } catch (err) {
+      sendApiError(res, 500, 'INTERNAL_ERROR', String((err as Error)?.message || err));
+    }
+  });
+
+  app.get('/api/projects/:id/flutter/run', (req, res) => {
+    res.json(getDeviceRun(req.params.id) ?? { projectId: req.params.id, deviceId: '', status: 'stopped' });
+  });
+
+  app.delete('/api/projects/:id/flutter/run', (req, res) => {
+    res.json({ ok: stopDeviceRun(req.params.id) });
   });
 
   // The phone downloads the built APK from here (opened via the scan QR / URL).

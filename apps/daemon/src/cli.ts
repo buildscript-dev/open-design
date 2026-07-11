@@ -6844,6 +6844,10 @@ function printFlutterHelp() {
                                   Pair a wireless-debugging phone (adb pair).
   od flutter connect --project <id> --host <ip:port>
                                   Connect to a paired wireless phone.
+  od flutter run --project <id> --device <id> [--json]
+  od flutter run-stop --project <id>
+                                  Run (or stop) the app on a connected device
+                                  over USB or wireless.
   od flutter install --project <id> [--json]
                                   Build a release APK and print a LAN URL to
                                   open on your phone (same wifi) to install it.
@@ -6944,6 +6948,28 @@ async function runFlutter(args) {
       if (flags.json) return emit(data);
       console.log(`[flutter] ${data.ok ? 'connected' : 'connect failed'}: ${data.message}`);
       if (!data.ok) process.exit(1);
+      return;
+    }
+    case 'run': {
+      if (!flags.device) {
+        console.error('provide --device <id> (see: od flutter devices)');
+        process.exit(2);
+      }
+      const resp = await fetch(`${route}/run`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceId: flags.device }),
+      });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      const data = await resp.json();
+      if (flags.json) return emit(data);
+      console.log(`[flutter] running on ${data.deviceId} (${data.status})`);
+      return;
+    }
+    case 'run-stop': {
+      const resp = await fetch(`${route}/run`, { method: 'DELETE' });
+      if (!resp.ok) return structuredHttpFailure(resp);
+      console.log('[flutter] device run stopped');
       return;
     }
     case 'install': {
