@@ -310,6 +310,7 @@ export interface Dict {
   'settings.modeApi': string;
   'settings.modeApiMeta': string;
   'settings.byokNoFileToolsNotice': string;
+  'settings.byokDraftNotice': string;
   'settings.codeAgent': string;
   'settings.codeAgentHint': string;
   'settings.rescan': string;
@@ -567,6 +568,9 @@ export interface Dict {
   'settings.skillsCreate': string;
   'settings.skillsSave': string;
   'settings.skillsSaving': string;
+  'settings.skillsOverrideCreate': string;
+  'settings.skillsOverrideSave': string;
+  'settings.skillsBuiltInOverrideWarning': string;
   'settings.skillsFiles': string;
   'settings.skillsNoFiles': string;
   'settings.skillsNameRequired': string;
@@ -839,6 +843,7 @@ export interface Dict {
   'settings.memoryExtractionPhaseSkipped': string;
   'settings.memoryExtractionPhaseFailed': string;
   'settings.memoryExtractionSkipNoProvider': string;
+  'settings.memoryExtractionSkipUnsupportedProvider': string;
   'settings.memoryExtractionSkipDisabled': string;
   'settings.memoryExtractionSkipEmpty': string;
   'settings.memoryExtractionSkipNoMatch': string;
@@ -856,6 +861,7 @@ export interface Dict {
   'settings.memoryExtractionsClearConfirm': string;
   'settings.memoryNoProviderBannerTitle': string;
   'settings.memoryNoProviderBannerBody': string;
+  'settings.memoryUnsupportedProviderBannerBody': string;
   // Memory model picker — rendered inline next to the chat model picker
   // so picking "the fast model that mines facts each turn" lives in the
   // same row as the chat agent + model. Reuses the surrounding chat
@@ -887,6 +893,7 @@ export interface Dict {
   'settings.mcpInstructionCursor': string;
   'settings.mcpDeeplinkInstallCursor': string;
   'settings.mcpMethodJson': string;
+  'settings.mcpInstructionKiro': string;
   'settings.mcpInstructionCopilot': string;
   'settings.mcpInstructionAntigravity': string;
   'settings.mcpInstructionZed': string;
@@ -941,15 +948,25 @@ export interface Dict {
   // Desktop updater
   'updater.available': string;
   'updater.availableBody': string;
+  'updater.activeRunsTitle': string;
+  'updater.activeRunsBody': string;
+  'updater.activeRunsUnknownBody': string;
   'updater.checking': string;
   'updater.download': string;
   'updater.downloading': string;
   'updater.downloadingPercent': string;
+  'updater.dialogAvailableGeneric': string;
+  'updater.dialogAvailableVersion': string;
+  'updater.dialogCheckFailed': string;
+  'updater.dialogReadyGeneric': string;
+  'updater.dialogReadyVersion': string;
+  'updater.dialogUnsupported': string;
   'updater.done': string;
   'updater.failed': string;
   'updater.installerOpenBody': string;
   'updater.installerOpened': string;
   'updater.later': string;
+  'updater.manualDownload': string;
   'updater.allowSilentUpdates': string;
   'updater.openFailedFallback': string;
   'updater.installRestart': string;
@@ -965,7 +982,9 @@ export interface Dict {
   'updater.ready': string;
   'updater.readyGeneric': string;
   'updater.readyVersion': string;
+  'updater.restartAnyway': string;
   'updater.upToDate': string;
+  'updater.viewVersionFeatures': string;
 
   // Post-update "what's new" card on the home surface. Release-configured
   // copy comes from the release feed; these keys cover the card chrome and
@@ -2109,6 +2128,7 @@ export interface Dict {
   'designs.status.queued': string;
   'designs.status.running': string;
   'designs.status.awaitingInput': string;
+  'designs.status.incomplete': string;
   'designs.status.succeeded': string;
   'designs.status.failed': string;
   'designs.status.canceled': string;
@@ -2469,6 +2489,20 @@ export interface Dict {
   'chat.amrLowBalance.rechargeCta': string;
   'chat.amrLowBalance.proceedCta': string;
   'chat.amrLowBalance.dontRemind': string;
+  'chat.amrArtifactUpgrade.title': string;
+  'chat.amrArtifactUpgrade.message': string;
+  'chat.amrArtifactUpgrade.benefit1': string;
+  'chat.amrArtifactUpgrade.benefit2': string;
+  'chat.amrArtifactUpgrade.benefit3': string;
+  'chat.amrArtifactUpgrade.benefit4': string;
+  'chat.amrArtifactUpgrade.promoBanner': string;
+  'chat.amrArtifactUpgrade.countdownLabel': string;
+  'chat.amrArtifactUpgrade.plansCta': string;
+  'chat.amrArtifactUpgrade.homePlansCta': string;
+  'chat.amrArtifactUpgrade.laterCta': string;
+  'chat.amrArtifactUpgrade.homeTitle': string;
+  'chat.amrArtifactUpgrade.homeMessage': string;
+  'chat.amrArtifactUpgrade.homeArtifactCta': string;
   'chat.antigravityError.launchTerminalCta': string;
   'chat.antigravityError.launchSwitchModelCta': string;
   'chat.connectionDropped': string;
@@ -2485,6 +2519,10 @@ export interface Dict {
   'chat.runError.title.outputInvalid': string;
   'chat.runError.title.runtimeConfig': string;
   'chat.runError.title.quotaExhausted': string;
+  'chat.runError.title.timedOut': string;
+  'chat.runError.title.emptyOutput': string;
+  'chat.runError.title.sessionExpired': string;
+  'chat.runError.title.gitBashMissing': string;
   'chat.runError.title.generic': string;
   'chat.runError.signInMessage.amr': string;
   'chat.runError.signInMessage.other': string;
@@ -2498,6 +2536,11 @@ export interface Dict {
   'chat.runError.runtimeConfigMessage': string;
   'chat.runError.quotaExhaustedMessage': string;
   'chat.runError.workspaceCreditsMessage': string;
+  'chat.runError.timedOutMessage': string;
+  'chat.runError.inactivityTimeoutMessage': string;
+  'chat.runError.emptyOutputMessage': string;
+  'chat.runError.sessionExpiredMessage': string;
+  'chat.runError.gitBashMissingMessage': string;
   'chat.runError.agentFallback': string;
   'chat.runError.sourceLabel': string;
   'chat.runError.sourceExpandAria': string;
@@ -3199,6 +3242,12 @@ export interface Dict {
   'workspace.terminalReconnecting': string;
   'workspace.terminalStartFailed': string;
   'workspace.terminalRestart': string;
+  'previewRunStatus.analyzing': string;
+  'previewRunStatus.generating': string;
+  'previewRunStatus.verifying': string;
+  'previewRunStatus.succeeded': string;
+  'previewRunStatus.failed': string;
+  'previewRunStatus.elapsed': string;
   'designFiles.title': string;
   'designFiles.upload': string;
   'designFiles.pasteText': string;
@@ -3661,6 +3710,9 @@ export interface Dict {
   'fileViewer.deployProviderLabel': string;
   'fileViewer.vercelProvider': string;
   'fileViewer.cloudflarePagesProvider': string;
+  'fileViewer.deployTargetLabel': string;
+  'fileViewer.deployTargetPreview': string;
+  'fileViewer.deployTargetProduction': string;
   'fileViewer.deployToProvider': string;
   'fileViewer.redeployToProvider': string;
   'fileViewer.deployingToProvider': string;
@@ -3892,6 +3944,7 @@ export interface Dict {
   'qf.choose': string;
   'qf.customLabel': string;
   'qf.customPlaceholder': string;
+  'qf.otherOption': string;
   'qf.required': string;
   'qf.lockedSubmitted': string;
   'qf.lockedPrev': string;

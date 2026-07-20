@@ -7,6 +7,7 @@ import {
   RUN_RESULT_PACKAGE_SCHEMA,
   type AppliedPluginSnapshot,
   type ArtifactManifest,
+  type ByokChatProviderConfig,
   type ChatRunStatus,
   type ChatRunStatusResponse,
   type ProjectMetadata as ContractProjectMetadata,
@@ -84,6 +85,11 @@ import {
 } from '../run-tool-bundle.js';
 import type { DetectedAgent, RuntimeAgentDef } from '../runtimes/types.js';
 import {
+  buildOpenCodeByokProviderConfig,
+  BYOK_OPENCODE_AGENT_ID,
+  BYOK_OPENCODE_PROVIDER_REQUIRED_MESSAGE,
+} from '../runtimes/byok-opencode.js';
+import {
   deriveActivationMilestones,
   runAskedUserQuestion,
 } from '../runtimes/run-artifacts.js';
@@ -158,6 +164,13 @@ interface ChatRun {
   retryAttemptCount?: number;
   retryFinalResult?: string;
   retrySuppressedReason?: string;
+  artifactOutcome?: {
+    artifactCount: number;
+    artifactsCreated?: number;
+    artifactsModified?: number;
+    designSystemCreated: boolean;
+    previewModuleCount: number;
+  };
   designSystemId?: string | null;
   designSystemRequestedId?: string | null;
   designSystemSelectionSource?: string | null;
@@ -448,6 +461,14 @@ function routeParamId(req: ApiRequest): string | null {
     : null;
 }
 
+function hasCompleteByokOpenCodeConfig(meta: JsonRecord): boolean {
+  if (meta.agentId !== BYOK_OPENCODE_AGENT_ID) return true;
+  return buildOpenCodeByokProviderConfig(
+    meta.byokProvider as ByokChatProviderConfig | null | undefined,
+    typeof meta.model === 'string' ? meta.model : null,
+  ) !== null;
+}
+
 function toOdNativeEvent(record: RunEventRecord): OdNativeEvent | null {
   if (!AGUI_NATIVE_EVENT_KINDS.has(record.event as OdNativeEvent['kind'])) return null;
   return { kind: record.event, ...toJsonRecord(record.data) } as OdNativeEvent;
@@ -506,6 +527,14 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     const toolBundle = parseRunToolBundleForRequest(requestBody.toolBundle);
     if (!toolBundle.ok) {
       return sendApiError(res, 400, 'BAD_REQUEST', toolBundle.message);
+    }
+    if (!hasCompleteByokOpenCodeConfig(requestBody)) {
+      return sendApiError(
+        res,
+        400,
+        'VALIDATION_FAILED',
+        BYOK_OPENCODE_PROVIDER_REQUIRED_MESSAGE,
+      );
     }
     let resolvedSnapshot = null;
     if (typeof requestBody.projectId === 'string' && requestBody.projectId) {
@@ -603,6 +632,14 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       } catch (err) {
         console.warn('[runs] agent id fallback failed', err);
       }
+    }
+    if (!hasCompleteByokOpenCodeConfig(meta)) {
+      return sendApiError(
+        res,
+        400,
+        'VALIDATION_FAILED',
+        BYOK_OPENCODE_PROVIDER_REQUIRED_MESSAGE,
+      );
     }
     const toolBundleSupport = validateRunToolBundleForAgent(
       toolBundle.bundle,
@@ -1110,37 +1147,46 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
           runDesignSystemCreatedForRun(run);
         const toolStreamPreviewModuleCount = (): number =>
           runPreviewModuleCountForRun(run);
-        const artifactBaseline = runArtifactBaselines.take(run.id);
         let artifactCount: number;
         let artifactsCreated: number | undefined;
         let artifactsModified: number | undefined;
         let designSystemCreated: boolean;
         let previewModuleCount: number;
-        if (artifactBaseline && !artifactBaseline.contended) {
-          let diff: ReturnType<typeof diffRunArtifacts> | null = null;
-          try {
-            diff = diffRunArtifacts(
-              artifactBaseline.before,
-              snapshotProjectArtifacts(artifactBaseline.cwd),
-            );
-          } catch {
-            diff = null;
-          }
-          if (diff) {
-            artifactCount = diff.touched;
-            artifactsCreated = diff.created;
-            artifactsModified = diff.modified;
-            designSystemCreated = diff.designSystemCreated;
-            previewModuleCount = diff.previewModuleCount;
+        const artifactOutcome = run.artifactOutcome;
+        if (artifactOutcome) {
+          artifactCount = artifactOutcome.artifactCount;
+          artifactsCreated = artifactOutcome.artifactsCreated;
+          artifactsModified = artifactOutcome.artifactsModified;
+          designSystemCreated = artifactOutcome.designSystemCreated;
+          previewModuleCount = artifactOutcome.previewModuleCount;
+        } else {
+          const artifactBaseline = runArtifactBaselines.take(run.id);
+          if (artifactBaseline && !artifactBaseline.contended) {
+            let diff: ReturnType<typeof diffRunArtifacts> | null = null;
+            try {
+              diff = diffRunArtifacts(
+                artifactBaseline.before,
+                snapshotProjectArtifacts(artifactBaseline.cwd),
+              );
+            } catch {
+              diff = null;
+            }
+            if (diff) {
+              artifactCount = diff.touched;
+              artifactsCreated = diff.created;
+              artifactsModified = diff.modified;
+              designSystemCreated = diff.designSystemCreated;
+              previewModuleCount = diff.previewModuleCount;
+            } else {
+              artifactCount = toolStreamArtifactCount();
+              designSystemCreated = toolStreamDesignSystemCreated();
+              previewModuleCount = toolStreamPreviewModuleCount();
+            }
           } else {
             artifactCount = toolStreamArtifactCount();
             designSystemCreated = toolStreamDesignSystemCreated();
             previewModuleCount = toolStreamPreviewModuleCount();
           }
-        } else {
-          artifactCount = toolStreamArtifactCount();
-          designSystemCreated = toolStreamDesignSystemCreated();
-          previewModuleCount = toolStreamPreviewModuleCount();
         }
         const activationMilestones = deriveActivationMilestones({
           result,
@@ -1465,6 +1511,14 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       toolBundle: toolBundle.bundle,
       ...(chatProject?.metadata ? { projectMetadata: chatProject.metadata } : {}),
     };
+    if (!hasCompleteByokOpenCodeConfig(meta)) {
+      return sendApiError(
+        res,
+        400,
+        'VALIDATION_FAILED',
+        BYOK_OPENCODE_PROVIDER_REQUIRED_MESSAGE,
+      );
+    }
     const run = design.runs.create(meta);
     // Pin the assistant message row now (mirrors POST /api/runs above) so a
     // failure BEFORE the chat runner spawns — unknown agent, bad request —
